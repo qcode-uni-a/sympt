@@ -1477,10 +1477,11 @@ class RDBasis:
         Raises
         ------
         ValueError
-            From NumPy, if the shape of the matrix can't be broadcast to ``(dim, dim)``. Shapes that can, such as
-            1x1, are not detected.
+            If the matrix is not ``dim x dim``.
         """
         coeffs = np_array(to_be_projected, dtype=object)
+        if coeffs.shape != (self.dim, self.dim):
+            raise ValueError(f"Matrix to be projected has wrong shape {coeffs.shape}: expected {(self.dim, self.dim)}.")
         return np_sum(coeffs * self.__elements_projected)
 
 
@@ -1626,10 +1627,11 @@ class RDCompositeBasis:
         Raises
         ------
         ValueError
-            From NumPy, if the shape of the matrix can't be broadcast to ``(dim, dim)``. Shapes that can, such as
-            1x1, are not detected.
+            If the matrix is not ``dim x dim``.
         """
         coeffs = np_array(to_be_projected, dtype=object)
+        if coeffs.shape != (self.dim, self.dim):
+            raise ValueError(f"Matrix to be projected has wrong shape {coeffs.shape}: expected {(self.dim, self.dim)}.")
         return np_sum(coeffs * self.__elements_projected).expand()
 
 
