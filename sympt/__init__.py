@@ -54,7 +54,7 @@ from sympt.utils import (
     separate_diagonal_off_diagonal,
 )
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 __all__ = [
     "BosonOp",
