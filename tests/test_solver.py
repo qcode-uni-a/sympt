@@ -187,3 +187,10 @@ def test_get_H_before_solve(two_level):
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
     with pytest.raises(AttributeError, match="run the `solve` method first"):
         frame.get_H()
+
+
+def test_hamiltonian_and_subspaces_of_different_size(two_level):
+    # the intended message, not an AttributeError from building it
+    Omega, g, Spin, sx, sz = two_level
+    with pytest.raises(ValueError, match="dimension of the finite subspaces 2 must be the same as the Hamiltonian's 3"):
+        EffectiveFrame(sp.diag(1, 2, 3), g * sp.ones(3, 3), subspaces=[Spin], verbose=False)

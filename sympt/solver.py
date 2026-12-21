@@ -606,7 +606,8 @@ class EffectiveFrame:
             total_dim = Mul(*[subspace.dim for subspace in self.subspaces])
             if total_dim != self.H_input.shape[0]:
                 raise ValueError(
-                    f"The dimension of the finite subspace {self.__composite_basis.dim} must be the same as the Hamiltonian {self.H_input.shape[0]}."
+                    f"The dimension of the finite subspaces {total_dim} must be the same as the Hamiltonian's "
+                    f"{self.H_input.shape[0]}."
                 )
 
     def __checks_and_prepare_solver(self, method, mask, max_order=2):

@@ -1,6 +1,7 @@
 import copy
 import pickle
 
+import pytest
 from numpy import all as np_all
 from numpy import array as np_array
 from sympy import I, Matrix, Rational, kronecker_product
@@ -125,3 +126,13 @@ def test_mulgroup_is_diagonal():
     # an off-diagonal group returned None instead of False
     assert MulGroup(Matrix([[1, 0], [0, 2]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is True
     assert MulGroup(Matrix([[0, 1], [1, 0]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is False
+
+
+def test_project_checks_the_shape():
+    # a 1x1 matrix used to broadcast silently (giving sigma_0 + sigma_1)
+    spin = RDBasis("sigma_shape", dim=2)
+    composite = RDCompositeBasis([spin, RDBasis("tau_shape", dim=2)])
+    for basis, dim in ((spin, 2), (composite, 4)):
+        with pytest.raises(ValueError, match="wrong shape"):
+            basis.project(Matrix([[1]]))
+        assert basis.project(Matrix.eye(dim)) != 0
