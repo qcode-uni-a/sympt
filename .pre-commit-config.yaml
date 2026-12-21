@@ -1,0 +1,23 @@
+# Checks before every commit: `pip install pre-commit` (or `uv tool install pre-commit`),
+# then `pre-commit install` once. CI runs the same hooks on every pull request.
+# Update the versions with `pre-commit autoupdate`.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [ --markdown-linebreak-ext=md ]
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+
+  # lint (rules in pyproject.toml: explicit absolute imports only) and format, also the
+  # example notebooks and the code in the README
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [ --fix ]
+      - id: ruff-format

@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame (GitHub does this on its own; locally:
+# git config blame.ignoreRevsFile .git-blame-ignore-revs)
+
+# Apply the pre-commit hooks to all files
+8c35f583161d3238a18a5e72948926d79b136092

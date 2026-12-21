@@ -1,22 +1,25 @@
 """The type dispatch in utils.py (multimethod): every registered type reaches its function."""
+
 import pytest
 import sympy as sp
 
-from sympt import *
+from sympt import BosonOp, Dagger, RDSymbol
 from sympt.utils import get_count_boson, get_order, group_by_order
 
 
 @pytest.fixture
 def symbols():
-    x0 = RDSymbol('x0', order=0, real=True)
-    g = RDSymbol('g', order=1, real=True)
-    a = BosonOp('a')
+    x0 = RDSymbol("x0", order=0, real=True)
+    g = RDSymbol("g", order=1, real=True)
+    a = BosonOp("a")
     return x0, g, a
 
 
-@pytest.mark.parametrize("number", [2, 2.5, 1j, sp.Integer(3), sp.Float(1.5), sp.I, sp.S.One, sp.Rational(1, 3), sp.S.Half, sp.pi])
+@pytest.mark.parametrize(
+    "number", [2, 2.5, 1j, sp.Integer(3), sp.Float(1.5), sp.I, sp.S.One, sp.Rational(1, 3), sp.S.Half, sp.pi]
+)
 def test_numbers_have_order_zero(number):
-    assert get_order(number) == (0, ('other', None))
+    assert get_order(number) == (0, ("other", None))
 
 
 def test_order_of_symbols_and_powers(symbols):
@@ -38,7 +41,7 @@ def test_functions_of_a_perturbation(symbols):
 def test_bosons(symbols):
     x0, g, a = symbols
     ad = Dagger(a)
-    assert get_order(a)[1][0] == 'infinite'
+    assert get_order(a)[1][0] == "infinite"
     assert get_count_boson(a) == -1
     assert get_count_boson(ad) == 1
     assert get_count_boson(ad**2) == 2
@@ -59,4 +62,4 @@ def test_group_by_order_matrix(symbols, matrix_type):
     x0, g, a = symbols
     grouped = group_by_order(matrix_type([[x0, g], [0, g**2]]))
     assert sorted(grouped) == [0, 1, 2]
-    assert grouped[1][0]['other'][-1] == sp.Matrix([[0, 1], [0, 0]])
+    assert grouped[1][0]["other"][-1] == sp.Matrix([[0, 1], [0, 0]])

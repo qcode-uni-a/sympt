@@ -2,7 +2,7 @@
 
 Welcome to **SymPT**, a Python package designed for performing symbolic perturbative transformations on quantum systems. SymPT leverages the **Schrieffer-Wolff Transformation (SWT)** and other related techniques to compute effective Hamiltonians in a systematic and efficient manner. The library offers a suite of tools for block-diagonalization, full-diagonalization, and custom transformations, supporting both time-independent and time-dependent systems.
 
-This document provides comprehensive guidance on using SymPT, detailing its key features, algorithms, and implementation. Detailed documentation can be found [here](https://qcode-uni-a.github.io/sympt/). 
+This document provides comprehensive guidance on using SymPT, detailing its key features, algorithms, and implementation. Detailed documentation can be found [here](https://qcode-uni-a.github.io/sympt/).
 
 ---
 
@@ -96,11 +96,11 @@ Here we include two example cases of how to use SymPT. Find more within the Exam
 from sympt import RDSymbol, RDBasis, EffectiveFrame
 
 # Define symbols
-omega = RDSymbol('omega', real=True, positive=True)
-g = RDSymbol('g', order=1, real=True)
+omega = RDSymbol("omega", real=True, positive=True)
+g = RDSymbol("g", order=1, real=True)
 
 # Define basis and Hamiltonian
-spin = RDBasis(name='sigma', dim=2)
+spin = RDBasis(name="sigma", dim=2)
 s0, sx, sy, sz = spin.basis
 
 H = omega * sz
@@ -116,23 +116,23 @@ display(H_eff)
 #### Example 2: Arbitrary Coupling Elimination (ACE)
 
 ```python
-from sympt import *
 from sympy import Rational
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
 
 # Define symbols
-omega = RDSymbol('omega', order=0, real=True)
-omega_z = RDSymbol('omega_z', order=0, real=True)
-g = RDSymbol('g', order=1, real=True)
+omega = RDSymbol("omega", order=0, real=True)
+omega_z = RDSymbol("omega_z", order=0, real=True)
+g = RDSymbol("g", order=1, real=True)
 
 # Define basis and operators
-spin = RDBasis(name='sigma', dim=2)
+spin = RDBasis(name="sigma", dim=2)
 s0, sx, sy, sz = spin.basis
-a = BosonOp('a')
+a = BosonOp("a")
 ad = Dagger(a)
 
 # Define Hamiltonian
-H = omega * ad * a +  Rational(1,2) * omega_z * sz + g * sx * (a + ad)
-mask = Block(fin = sx, inf = a, subspaces=[spin]) # this mask is equivalent to "SW" up to second order
+H = omega * ad * a + Rational(1, 2) * omega_z * sz + g * sx * (a + ad)
+mask = Block(fin=sx, inf=a, subspaces=[spin])  # this mask is equivalent to "SW" up to second order
 
 # Solve ACE transformation
 eff_frame = EffectiveFrame(H, subspaces=[spin])
@@ -209,6 +209,16 @@ pip install -e . --group test        # or: uv pip install -e . --group test
 pytest
 pip install --group examples         # the example notebooks (F1 and F2 need LaTeX for their plots)
 pytest --nbmake examples
+```
+
+Code style is checked before every commit by [pre-commit](https://pre-commit.com) (ruff for
+lint and format, with explicit absolute imports only: `from sympt.classes import RDSymbol`,
+never `from .classes import ...` or `import *`). Set it up once:
+
+```bash
+pip install pre-commit               # or: uv tool install pre-commit
+pre-commit install
+pre-commit run --all-files           # what CI checks
 ```
 
 ---
