@@ -1,9 +1,12 @@
+import copy
+import pickle
+
 from numpy import all as np_all
 from numpy import array as np_array
 from sympy import I, Matrix, Rational, kronecker_product
 from sympy import zeros as sp_zeros
 
-from sympt import BosonOp, Dagger, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order
+from sympt import BosonOp, Dagger, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
 
 
 def test_RDSymbol():
@@ -17,6 +20,28 @@ def test_RDSymbol():
     assert z.order == 1
     assert not z.is_real
     assert list(group_by_order(z.conjugate()).keys())[0] == 1
+
+
+def test_RDSymbol_order_is_part_of_the_symbol():
+    # a second symbol with the same name and another order is a different symbol: it must not
+    # change the first one, nor expressions built with it
+    g1 = RDSymbol("g_same_name", order=1, real=True)
+    expr = 3 * g1
+    g2 = RDSymbol("g_same_name", order=2, real=True)
+    assert g1 != g2
+    assert g1.order == 1 and g2.order == 2
+    assert list(group_by_order(expr)) == [1]
+    assert list(group_by_order(g1 * g2)) == [3]
+    # the same name, assumptions and order: the same symbol
+    assert RDSymbol("g_same_name", order=1, real=True) is g1
+
+
+def test_RDSymbol_copies_keep_the_order():
+    g = RDSymbol("g_copied", order=2, real=True)
+    for copied in (copy.copy(g), copy.deepcopy(g), pickle.loads(pickle.dumps(g))):
+        assert copied == g
+        assert copied.order == 2
+    assert pickle.loads(pickle.dumps(t)) == t  # a reserved name
 
 
 def test_RDBasis():

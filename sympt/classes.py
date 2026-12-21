@@ -79,6 +79,7 @@ from sympy import sqrt as sp_sqrt
 from sympy import zeros as sp_zeros
 
 # Importing necessary modules from SymPy
+from sympy.core.cache import cacheit
 from sympy.core.singleton import S
 from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
 from sympy.physics.quantum import Dagger, Operator
@@ -1510,33 +1511,66 @@ class RDCompositeBasis:
 
 class RDSymbol(Symbol):
     """
-    Represents a custom symbol with an associated order.
+    A SymPy symbol with a perturbative order.
 
-    Attributes:
-    -----------
-    order : float
-        The order of the symbol (used in specific algebraic contexts).
+    The order is part of the symbol, like its assumptions: symbols with the same name but
+    different orders (or assumptions) are different symbols, and the same name, assumptions
+    and order always give the same symbol.
 
-    Methods:
-    --------
-    __new__(cls, name, *args, order=0, **kwargs):
-        Creates a new instance of the `RDSymbol` class.
+    Parameters
+    ----------
+    name : str
+        The symbol's name. ``t`` and ``hbar`` are reserved: import them from SymPT.
+    order : int, float or Rational, optional
+        The perturbative order of the symbol (default 0, unperturbed). Must be real.
+    overwrite : bool, optional
+        Allows a reserved name (default False); SymPT uses it to create ``t`` and ``hbar``.
+    **assumptions
+        SymPy assumptions, such as ``real=True`` or ``positive=True``.
+
+    Attributes
+    ----------
+    order : int, float or Rational
+        The perturbative order of the symbol.
+
+    Raises
+    ------
+    ValueError
+        If the name is reserved, or the order is complex.
     """
+
+    # The order is part of the symbol, like its assumptions: RDSymbol("g", order=1) and
+    # RDSymbol("g", order=2) are two different symbols. (SymPy keeps one object per name and
+    # assumptions; with the order only set on that object, a second RDSymbol("g", ...) changed
+    # the order of the first one and of every expression already using it.)
+    __slots__ = ("_order",)
 
     @property
     def order(self):
         return self._order
 
-    def __new__(cls, name, *args, **kwargs):
-        order = kwargs.pop("order", 0)
-        overwrite = kwargs.pop("overwrite", False)
+    def __new__(cls, name, order=0, overwrite=False, **assumptions):
         if name in global_variables and not overwrite:
             raise ValueError(f'{name} is a reserved name. Import "{name}" from SymPT instead.')
-        obj = Symbol.__new__(cls, name, *args, **kwargs)
         if isinstance(order, complex):
             raise ValueError("Order must be real.")
+        cls._sanitize(assumptions, cls)
+        return RDSymbol._new_cached(cls, name, order, **assumptions)
+
+    @staticmethod
+    @cacheit
+    def _new_cached(cls, name, order, **assumptions):
+        # one object per name, assumptions and order, as SymPy does for name and assumptions
+        obj = Symbol.__xnew__(cls, name, **assumptions)
         obj._order = order
         return obj
+
+    def __getnewargs_ex__(self):
+        # copies and pickles keep the order (overwrite: t and hbar are reserved names)
+        return ((self.name, self._order, True), self._assumptions_orig)
+
+    def _hashable_content(self):
+        return super()._hashable_content() + (self._order,)
 
 
 def get_matrix(term_finite, subspaces):
