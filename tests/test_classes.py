@@ -4,10 +4,11 @@ import pickle
 import pytest
 from numpy import all as np_all
 from numpy import array as np_array
-from sympy import I, Matrix, Rational, kronecker_product
+from sympy import I, Matrix, Rational, kronecker_product, symbols
 from sympy import zeros as sp_zeros
 
 from sympt import Block, BosonOp, Dagger, Expression, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
+from sympt.classes import substitute
 
 
 def test_RDSymbol():
@@ -164,3 +165,23 @@ def test_project_checks_the_shape():
         with pytest.raises(ValueError, match="wrong shape"):
             basis.project(Matrix([[1]]))
         assert basis.project(Matrix.eye(dim)) != 0
+
+
+def test_substitute_is_subs():
+    x, y, z = symbols("x y z")
+    matrix = Matrix([[x * y + z, x**2], [y / z, 1]])
+    for substitutions in ({x: 2, y: 3.5, z: Rational(1, 3)}, {x: y, y: 2}, {x * y: z}, {}):
+        assert substitute(matrix, substitutions) == matrix.subs(substitutions)
+
+
+def test_simplify_adds_up_equal_groups():
+    x, y = RDSymbol("x_sum", order=0), RDSymbol("y_sum", order=0)
+    a = BosonOp("a")
+    N = np_array([Dagger(a) * a])
+
+    def group(fn, inf, delta):
+        return MulGroup(Matrix([[fn, 1]]), np_array([inf]), np_array([delta]), N)
+
+    groups = [group(x, a, -1), group(y, a, -1), group(-x, a, -1), group(y, Dagger(a), 1)]
+    result = Expression(np_array(groups)).simplify(return_dict=True)
+    assert result == {((a,), (-1,)): Matrix([[y, 3]]), ((Dagger(a),), (1,)): Matrix([[y, 1]])}

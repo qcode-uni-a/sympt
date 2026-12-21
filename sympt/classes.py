@@ -749,18 +749,18 @@ class Expression:
         # Get the number operators from the first multiplicative group.
         Ns = mul_groups[0].Ns
 
-        result_dict = {}
-        # Iterate over the function, infinite, and delta parts of each multiplicative group.
+        # The functions of the groups with the same infinite part and deltas, to be added up.
+        groups = {}
         for fn, inf, delta in zip(fn_part, inf_part, deltas):
-            # Create a unique key based on the infinite and delta parts.
-            key = (tuple(inf), tuple(delta))
-            # If the key already exists in the result dictionary, add the function to the existing entry.
-            if key in result_dict:
-                # Update the dictionary with the new function.
-                result_dict[key] = result_dict[key] + fn
-            else:
-                # Otherwise, create a new entry with the current function.
-                result_dict[key] = fn
+            groups.setdefault((tuple(inf), tuple(delta)), []).append(fn)
+        # Each element is added up once: adding the matrices one by one rebuilt the growing sums every time
+        # (quadratic in the number of terms). The result is the same.
+        result_dict = {
+            key: fns[0]
+            if len(fns) == 1
+            else Matrix(fns[0].rows, fns[0].cols, lambda i, j: Add(*[fn[i, j] for fn in fns]))
+            for key, fns in groups.items()
+        }
 
         # If the return_dict flag is set, return the dictionary of simplified groups.
         if return_dict:
@@ -1116,7 +1116,7 @@ class MulGroup(Expr):
         MulGroup
             A new `MulGroup` object with the substitutions applied.
         """
-        return MulGroup(self.fn.subs(substitutions), self.inf, self.delta, self.Ns)
+        return MulGroup(substitute(self.fn, substitutions), self.inf, self.delta, self.Ns)
 
     def is_diagonal(self):
         """
@@ -1699,6 +1699,30 @@ class RDSymbol(Symbol):
 
     def _hashable_content(self):
         return super()._hashable_content() + (self._order,)
+
+
+def substitute(expr, substitutions):
+    """
+    ``expr.subs(substitutions)``, in one pass where that gives the same result: when every key is a symbol and every
+    value a number (such as `EffectiveFrame`'s `symbol_values`), ``xreplace`` replaces them all at once, while
+    ``subs`` goes over the whole expression once per key.
+
+    Parameters
+    ----------
+    expr : Expr or Matrix
+        The expression.
+    substitutions : dict
+        The substitutions.
+
+    Returns
+    -------
+    Expr or Matrix
+        The expression with the substitutions applied.
+    """
+    substitutions = {sympify(k): sympify(v) for k, v in substitutions.items()}
+    if all(isinstance(k, Symbol) for k in substitutions) and all(v.is_number for v in substitutions.values()):
+        return expr.xreplace(substitutions)
+    return expr.subs(substitutions)
 
 
 def get_matrix(term_finite, subspaces):
