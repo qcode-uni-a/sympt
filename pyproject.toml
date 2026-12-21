@@ -46,8 +46,18 @@ requires = [
 [tool.setuptools.dynamic]
 version = {attr = "sympt.__version__"}
 
+# for development: `uv pip install -e . --group test`; the example notebooks run as tests
+# with `--group examples` and `pytest --nbmake examples` (F1 and F2 need LaTeX for plots)
+[dependency-groups]
+test = ["pytest>=8"]
+examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
+
 [tool.pytest.ini_options]
-minversion = "6.0"
+minversion = "8.0"
 testpaths = [
     "tests"
 ]
+
+# real errors only (syntax, undefined names); the modules rely on `import *`
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]

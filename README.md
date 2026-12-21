@@ -201,6 +201,16 @@ We welcome contributions! Please:
 2. Create a feature branch.
 3. Submit a pull request with detailed descriptions.
 
+To run the tests (CI runs them on every supported Python, with the newest and the oldest
+supported dependencies, and runs every example notebook):
+
+```bash
+pip install -e . --group test        # or: uv pip install -e . --group test
+pytest
+pip install --group examples         # the example notebooks (F1 and F2 need LaTeX for their plots)
+pytest --nbmake examples
+```
+
 ---
 
 ## License

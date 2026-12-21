@@ -1,0 +1,12 @@
+# Weekly updates of the workflows' actions, grouped into one pull request. The Python
+# dependencies are open ranges (>=), so new releases reach users without a change here;
+# the weekly test run (tests.yml) checks that they still work.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: [ "*" ]
