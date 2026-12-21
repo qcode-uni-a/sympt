@@ -55,7 +55,7 @@ from numpy import nonzero as np_nonzero
 from numpy import ones as np_ones
 from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
-from sympy import Add, Expr, ImmutableDenseMatrix, Matrix, Mul, Pow, Symbol, conjugate, cos, exp, latex, sin
+from sympy import Add, Dummy, Expr, ImmutableDenseMatrix, Matrix, Mul, Pow, Symbol, conjugate, cos, exp, latex, sin
 from sympy import diag as sp_diag
 from sympy import factor_terms as sp_factor_terms
 from sympy.core.numbers import Float, Half, ImaginaryUnit, Integer, One, Pi, Rational
@@ -856,9 +856,54 @@ def display_dict(dictionary):
         display(Math(f"{latex(key)} : {latex(value)}"))
 
 
+def _add_boson_shift(shift, operator, power):
+    """
+    Adds how ``operator**power`` changes each boson number to ``shift`` (by mode name):
+    a^dagger raises it by one, a lowers it by one.
+    """
+    if isinstance(operator, BosonOp):
+        step = -1 if operator.is_annihilation else 1
+        shift[operator.name] = shift.get(operator.name, 0) + step * power
+
+
+def _move_left_of(function, shift):
+    """
+    Moves a function of number operators to the left of the operators that come before it in
+    a term. An operator changing the boson number N_b by delta_b satisfies
+    O f(N_b) = f(N_b - delta_b) O (for example a^dagger f(N) = f(N - 1) a^dagger), so each
+    N_b in the function becomes N_b - delta_b: the same rule as ``MulGroup.__mul__``.
+
+    Raises
+    ------
+    ValueError
+        If the function contains ladder operators other than as number operators (such as
+        1/(a + x)): it cannot be moved past operators of the same mode.
+    """
+    modes = {op.name for op in function.atoms(BosonOp)}
+    if not any(shift.get(mode, 0) for mode in modes):
+        return function
+    numbers = {mode: Dummy(f"N_{mode}") for mode in modes}
+    as_numbers = function
+    for mode, n in numbers.items():
+        a = BosonOp(mode)
+        as_numbers = as_numbers.subs({Dagger(a) * a: n, a * Dagger(a): n + 1})
+    if as_numbers.atoms(BosonOp):
+        raise ValueError(
+            f"group_by_operators cannot move {function} past the operators before it in its term: it is not a "
+            "function of number operators. Write the term with such factors on the left."
+        )
+    return as_numbers.subs(
+        {n: Dagger(BosonOp(mode)) * BosonOp(mode) - shift.get(mode, 0) for mode, n in numbers.items()}
+    )
+
+
 def group_by_operators(expr):
     """
     Groups terms in the given expression by quantum operators.
+
+    Functions of number operators (such as energy denominators 1/(a^dagger a + x)) go into
+    the coefficient, in front of the operators: one standing after an operator is moved past
+    it with N -> N - delta (a^dagger f(N) a = f(N - 1) a^dagger a).
 
     Parameters
     ----------
@@ -883,16 +928,22 @@ def group_by_operators(expr):
     for term in factors_of_terms:
         result_term = 1
         result_coeff = 1
+        # how much the operators passed so far change each boson number (a^dagger +1, a -1)
+        shift = {}
         for factor in term:
             if isinstance(factor, Pow):
                 base, exp = factor.as_base_exp()
                 if has_op(base) and exp > 0:
                     result_term *= base**exp
+                    _add_boson_shift(shift, base, exp)
                     continue
-                result_coeff *= factor
+                # a function of operators, such as an energy denominator 1/(a^dagger a + x):
+                # it goes in front of the term, past the operators before it
+                result_coeff *= _move_left_of(factor, shift)
                 continue
             if has_op(factor):
                 result_term *= factor
+                _add_boson_shift(shift, factor, 1)
                 continue
             result_coeff *= factor
         result_term = result_term.simplify() if isinstance(result_term, Mul) else result_term
