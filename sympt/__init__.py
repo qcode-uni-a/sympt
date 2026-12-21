@@ -4,6 +4,7 @@
 The public API: sympt's classes, functions and symbols, and the sympy bosonic operators
 (``BosonOp``, ``Dagger``) every Hamiltonian with bosons is written with.
 """
+
 from sympy.physics.quantum import Dagger
 from sympy.physics.quantum.boson import BosonOp
 

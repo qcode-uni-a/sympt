@@ -11,8 +11,8 @@ Description:
 
 This module defines various mathematical and quantum operator classes for use within the SymPT package.
 The core classes provide functionality to manipulate symbolic expressions, matrix operators, and basis
-representations used in quantum mechanics or related fields. The module leverages SymPy and NumPy to 
-handle symbolic mathematics and numerical operations, offering a foundation for more complex operations 
+representations used in quantum mechanics or related fields. The module leverages SymPy and NumPy to
+handle symbolic mathematics and numerical operations, offering a foundation for more complex operations
 like tensor products, projections, and algebraic manipulation of operators.
 
 Classes:
@@ -84,7 +84,8 @@ from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
 from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
-global_variables = ['hbar', 't']
+global_variables = ["hbar", "t"]
+
 
 class Blocks:
     """
@@ -134,7 +135,7 @@ class Blocks:
 
     def simplify_blocks(self):
         """
-        Simplifies the block collection by combining blocks that 
+        Simplifies the block collection by combining blocks that
         have the same infinite parts (`inf`).
 
         Returns:
@@ -206,8 +207,7 @@ class Blocks:
             return Blocks(np_append(self.expr, other))
         if isinstance(other, Blocks):
             return Blocks(np_concatenate([self.expr, other.expr]))
-        raise ValueError(
-            f'Invalid type {type(other)} for addition. Must be Block or Blocks.')
+        raise ValueError(f"Invalid type {type(other)} for addition. Must be Block or Blocks.")
 
     def add_structure(self, structure):
         """
@@ -226,26 +226,27 @@ class Blocks:
         for block in self.expr:
             block.add_structure(structure)
 
-    def apply_mask(self, expr: Union['MulGroup', 'Expression']):
+    def apply_mask(self, expr: Union["MulGroup", "Expression"]):
         """
         Applies a mask based on 'self' to the given expression.
 
         Parameters:
         ----------
         expr : MulGroup or Expression
-            The expression to which the mask will be applied. The mask determines which parts of 
+            The expression to which the mask will be applied. The mask determines which parts of
             the expression should be included or excluded based on matching deltas.
 
         Returns:
         --------
         Expression
-            The masked expression. It returns two `Expression` objects: 
+            The masked expression. It returns two `Expression` objects:
                 - One containing the parts of the expression that matched the mask.
                 - One containing the parts that did not match.
         """
-        blocks_deltas = np_array([x.new_deltas for x in self.expr]
-                                 # Create an array of the `new_deltas` for all blocks in the current object (self).
-                                 )
+        blocks_deltas = np_array(
+            [x.new_deltas for x in self.expr]
+            # Create an array of the `new_deltas` for all blocks in the current object (self).
+        )
         # This is used for comparison with the delta values of the input expression.
 
         # If the input expression is a single MulGroup (multiplicative group):
@@ -262,7 +263,8 @@ class Blocks:
             # If more than one block matches, raise an error because that means that something went wrong on the simplification rutine (Debugging purposes).
             if total_trues > 1:
                 raise ValueError(
-                    f'Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers.')
+                    f"Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
+                )
 
                 # Otherwise, take the first block that matches and apply the mask to the MulGroup.
             block: Block = self.expr[truth_array][0]
@@ -281,8 +283,7 @@ class Blocks:
             # Create a matrix where each row corresponds to whether a MulGroup's delta matches a block's delta.
             mul_groups_deltas = np_array([x.delta for x in expr.expr])
             # This matrix will have True in cells where the delta of a block matches that of a MulGroup.
-            truth_matrix = np_all(
-                mul_groups_deltas[:, None, :] == blocks_deltas, axis=2)
+            truth_matrix = np_all(mul_groups_deltas[:, None, :] == blocks_deltas, axis=2)
 
             # Initialize two empty `Expression` objects to store the matching and non-matching parts of the input.
             true_expr = Expression()
@@ -303,7 +304,8 @@ class Blocks:
                 # If more than one block matches, raise an error because this is ambiguous.
                 elif total_trues > 1:
                     raise ValueError(
-                        f'Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers.')
+                        f"Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
+                    )
 
                     # Otherwise, take the first matching block and apply the mask to this MulGroup.
                 block: Block = self.expr[truth_array][0]
@@ -318,8 +320,8 @@ class Blocks:
     def _repr_latex_(self):
 
         if len(self.expr) == 0:
-            return '$0$'
-        return '$' + ' + '.join([expr._latex_() for expr in self.expr]) + '$'
+            return "$0$"
+        return "$" + " + ".join([expr._latex_() for expr in self.expr]) + "$"
 
 
 class Block:
@@ -349,7 +351,13 @@ class Block:
         Applies a mask to the given expression based on the block (self).
     """
 
-    def __init__(self, fin: Union[MutableDenseMatrix, np_ndarray, Expr, 'RDOperator'] = None, inf: Expr = None, deltas=None, subspaces=None):
+    def __init__(
+        self,
+        fin: Union[MutableDenseMatrix, np_ndarray, Expr, "RDOperator"] = None,
+        inf: Expr = None,
+        deltas=None,
+        subspaces=None,
+    ):
         """
         Initialize a block with a finite and infinite part, as well as deltas.
 
@@ -367,41 +375,46 @@ class Block:
         self.subspaces = subspaces
 
         if fin is None and inf is None:
-            raise ValueError('fin and inf cannot be both None')
+            raise ValueError("fin and inf cannot be both None")
 
-        if fin is not None and not isinstance(fin, MutableDenseMatrix) and not isinstance(fin, np_ndarray) and not isinstance(fin, Expr) and not isinstance(fin, RDOperator):
-            raise ValueError(
-                'fin must be a MutableDenseMatrix (NumPy array) or Expr')
-        
+        if (
+            fin is not None
+            and not isinstance(fin, MutableDenseMatrix)
+            and not isinstance(fin, np_ndarray)
+            and not isinstance(fin, Expr)
+            and not isinstance(fin, RDOperator)
+        ):
+            raise ValueError("fin must be a MutableDenseMatrix (NumPy array) or Expr")
+
         if isinstance(fin, Expr) or isinstance(fin, RDOperator):
             if subspaces is None:
-                raise ValueError('subspaces must be provided when fin is an Expr')
-            
+                raise ValueError("subspaces must be provided when fin is an Expr")
+
             self.subspaces = [subspace.name for subspace in subspaces]
-            
-            terms = fin.expand().as_ordered_terms()        # Expand and get ordered terms from the expression to group
+
+            terms = fin.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
             expanded_terms = []
 
-            for term in terms:                            # Iterate over the terms to group them by order
-                factors = term.as_ordered_factors()   # Get the factors of the term
+            for term in terms:  # Iterate over the terms to group them by order
+                factors = term.as_ordered_factors()  # Get the factors of the term
                 # Initialize the result dictionary. Finite contains the finite operators, infinite contains the infinite operators and other contains the rest of the factors.
-                result_dict = {'other': [], 'finite': []}
+                result_dict = {"other": [], "finite": []}
                 for factor in factors:
                     if factor.has(BosonOp):
-                        raise ValueError('The expression must not contain infinite parts')
+                        raise ValueError("The expression must not contain infinite parts")
                     if factor.has(RDOperator):
                         # Add the factor to the corresponding type
-                        result_dict['finite'].append(factor)
+                        result_dict["finite"].append(factor)
                         continue
                     # Add the factor to the corresponding type
-                    result_dict['other'].append(factor)
+                    result_dict["other"].append(factor)
 
                 # Add the term to the corresponding order in the result dictionary
                 expanded_terms.append(result_dict)
 
             result_fin = None
             for term in expanded_terms:
-                fin_matrix = get_matrix(term['finite'], subspaces) * Mul(*term['other'])
+                fin_matrix = get_matrix(term["finite"], subspaces) * Mul(*term["other"])
                 if result_fin is None:
                     result_fin = fin_matrix
                     continue
@@ -412,16 +425,15 @@ class Block:
             fin = [[1]]
 
         if not np_all(np_isin(fin, [0, 1, True, False])):
-            raise ValueError(
-                'fin must be a MutableDenseMatrix (NumPy array) of only 0 (False) or 1 (True)')
+            raise ValueError("fin must be a MutableDenseMatrix (NumPy array) of only 0 (False) or 1 (True)")
 
         if inf is not None:
             inf = inf.expand()
             if isinstance(inf, Add):
-                raise ValueError('inf must be a Mul')
+                raise ValueError("inf must be a Mul")
 
             if not np_all(np_vectorize(lambda x: x.expand().has(BosonOp))(inf.as_ordered_factors())):
-                raise ValueError('inf must be a Mul of only BosonOp')
+                raise ValueError("inf must be a Mul of only BosonOp")
 
         self.fin = np_array(fin, dtype=bool)
         self.fin_not = np_logical_not(self.fin)
@@ -443,11 +455,9 @@ class Block:
                     # Update the exponent.
                     a_exp = n.exp
                 # Compute the number operator based on the bosonic operator.
-                n_op = Dagger(
-                    a_op) * a_op if a_op.is_annihilation else a_op * Dagger(a_op)
+                n_op = Dagger(a_op) * a_op if a_op.is_annihilation else a_op * Dagger(a_op)
                 # Update the delta value based on the number operator and exponent.
-                self.deltas[n_op] = self.deltas.get(
-                    n_op, 0) + (-1)**a_op.is_annihilation * a_exp
+                self.deltas[n_op] = self.deltas.get(n_op, 0) + (-1) ** a_op.is_annihilation * a_exp
         else:
             # If `deltas` is provided, use it. Otherwise, initialize an empty dictionary.
             self.deltas = deltas if inf is not None else {}
@@ -455,7 +465,8 @@ class Block:
         # Check if the block contains a fully diagonal component.
         if self.has_diagonal():
             raise ValueError(
-                'This block contain a fully diagonal component. It should be a Block with only off-diagonal elements.')
+                "This block contain a fully diagonal component. It should be a Block with only off-diagonal elements."
+            )
 
     def hermitian(self):
         """
@@ -494,9 +505,14 @@ class Block:
             A dictionary mapping operators to structural positions within the delta array.
             {Dagger[BosonOp] * BosoOp: Position}
         """
-        self.new_deltas = np_zeros(len(structure)) if structure != {} else np_array(
-            # Initialize the new deltas based on the structure.
-            [0])
+        self.new_deltas = (
+            np_zeros(len(structure))
+            if structure != {}
+            else np_array(
+                # Initialize the new deltas based on the structure.
+                [0]
+            )
+        )
 
         # Iterate over the current deltas.
         for n_op, delta in self.deltas.items():
@@ -508,7 +524,7 @@ class Block:
         # Update the negation of the finite part.
         self.fin_not = Matrix(self.fin_not * 1)
 
-    def apply_mask(self, expr: 'MulGroup'):
+    def apply_mask(self, expr: "MulGroup"):
         """
         Applies a mask to the given expression based on the block (self).
 
@@ -529,7 +545,9 @@ class Block:
             fin_true = sp_elementwise(fin, self.fin)
             # Apply the mask to the negation of the finite part.
             fin_false = sp_elementwise(fin, self.fin_not)
-            return Expression(np_array([MulGroup(fin_true, expr.inf, expr.delta, expr.Ns)], dtype=object)), Expression(np_array([MulGroup(fin_false, expr.inf, expr.delta, expr.Ns)], dtype=object))
+            return Expression(np_array([MulGroup(fin_true, expr.inf, expr.delta, expr.Ns)], dtype=object)), Expression(
+                np_array([MulGroup(fin_false, expr.inf, expr.delta, expr.Ns)], dtype=object)
+            )
 
     def __add__(self, other):
         """
@@ -549,28 +567,27 @@ class Block:
             return self
         if isinstance(other, Block):
             if self.subspaces != other.subspaces:
-                raise ValueError('Subspaces are different')
+                raise ValueError("Subspaces are different")
             if other.inf == self.inf:
                 return Block(self.fin + other.fin, self.inf, self.deltas, self.subspaces)
             return Blocks(np_array([self, other]), self.subspaces)
         if isinstance(other, Blocks):
             return other + self
-        raise ValueError(
-            f'Invalid type {type(other)} for addition. Must be Block or Blocks.')
+        raise ValueError(f"Invalid type {type(other)} for addition. Must be Block or Blocks.")
 
     def __radd__(self, other):
         return self.__add__(other)
 
     def _latex_(self):
         if self.inf is None:
-            return f'{sp_latex(MutableDenseMatrix(self.fin*1))}'
-        return f'{sp_latex(MutableDenseMatrix(self.fin*1))}  \\cdot {sp_latex(self.inf)}'
+            return f"{sp_latex(MutableDenseMatrix(self.fin * 1))}"
+        return f"{sp_latex(MutableDenseMatrix(self.fin * 1))}  \\cdot {sp_latex(self.inf)}"
 
     def _repr_latex_(self):
-        return f'${self._latex_()}$'
-    
+        return f"${self._latex_()}$"
+
     def __mul__(self, other):
-        raise ValueError('Block objects cannot be multiplied')
+        raise ValueError("Block objects cannot be multiplied")
 
 
 class Expression:
@@ -612,7 +629,11 @@ class Expression:
         """
         self.expr = np_empty(0, dtype=object) if expr is None else expr
         self.expr = self.expr[self.expr != 0]
-        self.is_time_dependent = False if expr is None else np_any(np_vectorize(lambda x: x.is_time_dependent, otypes=[np_ndarray])(self.expr))
+        self.is_time_dependent = (
+            False
+            if expr is None
+            else np_any(np_vectorize(lambda x: x.is_time_dependent, otypes=[np_ndarray])(self.expr))
+        )
 
     def __add__(self, other):
         """
@@ -630,7 +651,7 @@ class Expression:
 
         Notes:
         ------
-        If `other` is not an instance of `Expression` or `MulGroup`, a ValueError 
+        If `other` is not an instance of `Expression` or `MulGroup`, a ValueError
         will be raised indicating an invalid type for addition.
         """
         if isinstance(other, Expression):
@@ -639,7 +660,7 @@ class Expression:
             return Expression(np_append(self.expr, other))
         if not np_any(other):
             return self
-        raise ValueError('Invalid type for addition.')
+        raise ValueError("Invalid type for addition.")
 
     def simplify(self, return_dict=False):
         """
@@ -657,7 +678,7 @@ class Expression:
         Expression or dict
             A simplified Expression object or a dictionary of results based on the return_dict flag.
         """
-        mul_groups = self.expr                                                                    # Get the multiplicative groups from the expression.
+        mul_groups = self.expr  # Get the multiplicative groups from the expression.
         # If there are no multiplicative groups, return an empty expression.
         if not np_any(mul_groups):
             return Expression()
@@ -667,8 +688,7 @@ class Expression:
         # Extract the function parts of each multiplicative group.
         fn_part = np_vectorize(lambda x: x.fn)(mul_groups)
         # Extract the delta values of each multiplicative group.
-        deltas = np_vectorize(lambda x: x.delta, otypes=[
-                              np_ndarray])(mul_groups)
+        deltas = np_vectorize(lambda x: x.delta, otypes=[np_ndarray])(mul_groups)
 
         # Get the number operators from the first multiplicative group.
         Ns = mul_groups[0].Ns
@@ -691,8 +711,10 @@ class Expression:
             # Return the dictionary of simplified groups.
             return result_dict
 
-        return Expression(np_array([MulGroup(fn, np_array(inf), np_array(delta), Ns) for (inf, delta), fn in result_dict.items()]))
-    
+        return Expression(
+            np_array([MulGroup(fn, np_array(inf), np_array(delta), Ns) for (inf, delta), fn in result_dict.items()])
+        )
+
     def subs(self, substitutions):
         """
         Substitutes variables in the expression with given values.
@@ -731,18 +753,17 @@ class Expression:
 
         Notes:
         ------
-        If `other` is not an instance of `Expression`, it is assumed to be a term 
+        If `other` is not an instance of `Expression`, it is assumed to be a term
         value for multiplication.
         """
         if isinstance(other, Expression):
-            result_expression = (
-                self.expr[None, :] * other.expr[:, None]).flatten()
+            result_expression = (self.expr[None, :] * other.expr[:, None]).flatten()
             return Expression(result_expression)
         return Expression(self.expr * other)
 
     def __rmul__(self, other):
         return self.__mul__(other)
-    
+
     def diff(self, theta):
         """
         Differentiates the expression with respect to the given variable.
@@ -760,7 +781,7 @@ class Expression:
         if not self.is_time_dependent:
             return Expression()
         return Expression(np_vectorize(lambda x: x.diff(theta), otypes=[object])(self.expr))
-    
+
     def dagger(self):
         """
         Returns the Hermitian conjugate of the expression.
@@ -774,13 +795,13 @@ class Expression:
 
     def __str__(self):
         if len(self.expr) == 0:
-            return '0'
-        return ' + '.join([str(expr) for expr in self.expr])
+            return "0"
+        return " + ".join([str(expr) for expr in self.expr])
 
     def _repr_latex_(self):
         if len(self.expr) == 0:
-            return '$0$'
-        return '$' + ' + '.join([sp_latex(expr) for expr in self.expr]) + '$'
+            return "$0$"
+        return "$" + " + ".join([sp_latex(expr) for expr in self.expr]) + "$"
 
 
 class MulGroup(Expr):
@@ -893,8 +914,8 @@ class MulGroup(Expr):
 
         Notes:
         ------
-        The `__new__` method checks for the validity of the provided parameters and 
-        creates an instance of `MulGroup`, returning a zero expression if any of the 
+        The `__new__` method checks for the validity of the provided parameters and
+        creates an instance of `MulGroup`, returning a zero expression if any of the
         initial parameters are invalid (e.g., `fn` or `inf` being empty).
         """
         if not np_any(fn) or not np_any(inf):
@@ -925,7 +946,7 @@ class MulGroup(Expr):
 
         Notes:
         ------
-        If `other` is an instance of `Expression`, it will be converted to an 
+        If `other` is an instance of `Expression`, it will be converted to an
         `Expression` and added to the current group.
         """
         if isinstance(other, MulGroup) and np_all(other.inf == self.inf):
@@ -936,7 +957,7 @@ class MulGroup(Expr):
         return Expression(np_array([self, other], dtype=object))
 
     def __sub__(self, other):
-        return (self + (-other))
+        return self + (-other)
 
     def __mul__(self, other):
         """
@@ -975,7 +996,7 @@ class MulGroup(Expr):
 
     def __rmul__(self, other):
         return self.__mul__(other)
-    
+
     def diff(self, theta):
         """
         Differentiates the group with respect to the given variable.
@@ -993,7 +1014,7 @@ class MulGroup(Expr):
         if not self.is_time_dependent:
             return MulGroup(0, self.inf, self.delta, self.Ns)
         return MulGroup(sp_diff(self.fn, theta), self.inf, self.delta, self.Ns)
-    
+
     def dagger(self):
         """
         Returns the Hermitian conjugate of the group.
@@ -1013,7 +1034,6 @@ class MulGroup(Expr):
 
         return MulGroup(new_fn, new_inf, new_delta, self.Ns)
 
-    
     def subs(self, substitutions):
         """
         Substitutes variables in the group with given values.
@@ -1029,51 +1049,56 @@ class MulGroup(Expr):
             A new `MulGroup` object with the substitutions applied.
         """
         return MulGroup(self.fn.subs(substitutions), self.inf, self.delta, self.Ns)
-        
+
     def is_diagonal(self):
         if np_any(self.delta):
             return False
         m, n = self.fn.shape
-        diag_part_of_fn = sp_diag(*self.fn.diagonal()) # diagonal part of fn
-        if cancel(diag_part_of_fn - self.fn) == sp_zeros(m, n): # if fn contains nothing else but diagonal
+        diag_part_of_fn = sp_diag(*self.fn.diagonal())  # diagonal part of fn
+        if cancel(diag_part_of_fn - self.fn) == sp_zeros(m, n):  # if fn contains nothing else but diagonal
             return True
         else:
             False
+
     def is_t_periodic(self):
         """
         Checks if the MulGroup contains the symbol "t" inside
         a sp.cos(), sp.sin(), or sp.exp(i*) function.
-    
+
         Returns:
             bool: True if such an occurrence exists, False otherwise.
         """
-        if not self.is_time_dependent: # if not time dependent
-            return True # then time constant
-        
-        for element in self.fn: # Iterate over all elements in the matrix
-            if not element.has(t): # if t was not found in this element
-                continue # go to next element
+        if not self.is_time_dependent:  # if not time dependent
+            return True  # then time constant
+
+        for element in self.fn:  # Iterate over all elements in the matrix
+            if not element.has(t):  # if t was not found in this element
+                continue  # go to next element
             # Extract all function calls from the expression
             funcs = element.atoms(sp_Function)
             for func in funcs:
-                if isinstance(func, (sp_cos, sp_sin)): # if the function is one of sp.cos, sp.sin
-                    args_factors_of_terms = [term.as_ordered_factors() for term in func.args[0].as_ordered_terms() if term.has(t)]
-                    if len(args_factors_of_terms) != 0: #  if "t" is present as an argument
+                if isinstance(func, (sp_cos, sp_sin)):  # if the function is one of sp.cos, sp.sin
+                    args_factors_of_terms = [
+                        term.as_ordered_factors() for term in func.args[0].as_ordered_terms() if term.has(t)
+                    ]
+                    if len(args_factors_of_terms) != 0:  #  if "t" is present as an argument
                         return True
                 if isinstance(func, sp_exp):
-                    args_factors_of_terms = [term.as_ordered_factors() for term in func.args[0].as_ordered_terms() if term.has(t)]
+                    args_factors_of_terms = [
+                        term.as_ordered_factors() for term in func.args[0].as_ordered_terms() if term.has(t)
+                    ]
                     for term_decomposed_in_factors in args_factors_of_terms:
                         if I not in term_decomposed_in_factors:
                             return False
                     return True
-    
+
         return False
 
     def _sympystr(self, printer):
-        return f'{self.fn} * {Mul(*self.inf)}'
+        return f"{self.fn} * {Mul(*self.inf)}"
 
     def _latex(self, printer):
-        return f'{printer._print(self.fn)}  \\cdot {printer._print(Mul(*self.inf))}'
+        return f"{printer._print(self.fn)}  \\cdot {printer._print(Mul(*self.inf))}"
 
 
 class RDOperator(Operator):
@@ -1183,7 +1208,7 @@ class RDBasis:
         If the matrix to be projected has incorrect dimensions.
     """
 
-    def __init__(self, name: str, dim: int=None, projector_form=False):
+    def __init__(self, name: str, dim: int = None, projector_form=False):
         """
         Parameters
         ----------
@@ -1197,25 +1222,29 @@ class RDBasis:
         names = None
 
         if dim is None:
-            raise ValueError('Dimension must be provided.')
+            raise ValueError("Dimension must be provided.")
 
         self.dim = dim
         projector_matrices = self.get_projector_matrices()
         matrix_basis = self.get_gell_mann() if not projector_form else projector_matrices
-        
-        names = [f'{name}_{i}' for i in range(dim**2)] if names is None else names
 
-        self.basis = np_array([RDOperator(names[i], mat, subspace=name)
-                               for i, mat in enumerate(matrix_basis)], dtype=object)
-        self.basis_matrices = np_array(
-            [basis.matrix for basis in self.basis], dtype=object)
+        names = [f"{name}_{i}" for i in range(dim**2)] if names is None else names
+
+        self.basis = np_array(
+            [RDOperator(names[i], mat, subspace=name) for i, mat in enumerate(matrix_basis)], dtype=object
+        )
+        self.basis_matrices = np_array([basis.matrix for basis in self.basis], dtype=object)
         if len(self.basis) == 1:
             self.basis_ling_alg_norm = dim
         else:
-            self.basis_ling_alg_norm = np_vectorize(lambda op: nsimplify((op.matrix.T.conjugate() @ op.matrix).trace()))(self.basis)
-        
-        self.__elements_projected = np_array([[self._project(projector_matrices[i * self.dim + j]) for j in range(self.dim)] for i in range(self.dim)], dtype=object)
-        
+            self.basis_ling_alg_norm = np_vectorize(
+                lambda op: nsimplify((op.matrix.T.conjugate() @ op.matrix).trace())
+            )(self.basis)
+
+        self.__elements_projected = np_array(
+            [[self._project(projector_matrices[i * self.dim + j]) for j in range(self.dim)] for i in range(self.dim)],
+            dtype=object,
+        )
 
     def get_projector_matrices(self):
         """
@@ -1291,11 +1320,12 @@ class RDBasis:
             If the matrix to be projected has incorrect dimensions.
         """
         if to_be_projected.shape != (self.dim, self.dim):
-            raise ValueError('Matrix to be projected has wrong shape.')
+            raise ValueError("Matrix to be projected has wrong shape.")
 
         # Compute the coefficients of the input matrix in terms of the basis elements.
-        basis_coeffs = np_vectorize(cancel)(np_trace([matrix.T.conjugate(
-        ) @ to_be_projected for matrix in self.basis_matrices], axis1=1, axis2=2))
+        basis_coeffs = np_vectorize(cancel)(
+            np_trace([matrix.T.conjugate() @ to_be_projected for matrix in self.basis_matrices], axis1=1, axis2=2)
+        )
         # Normalize the coefficients using the `basis_ling_alg_norm`.
         basis_coeffs /= self.basis_ling_alg_norm
 
@@ -1323,8 +1353,9 @@ class RDBasis:
         ValueError
             If the matrix to be projected has incorrect dimensions.
         """
-        coeffs =  np_array(to_be_projected, dtype=object)
+        coeffs = np_array(to_be_projected, dtype=object)
         return np_sum(coeffs * self.__elements_projected)
+
 
 class RDCompositeBasis:
     """
@@ -1358,17 +1389,17 @@ class RDCompositeBasis:
     Parameters:
     -----------
     bases : list[RDBasis]
-        A list of RDBasis objects to form the composite basis. The total dimension 
-        is calculated as the product of the dimensions of each `RDBasis` object 
+        A list of RDBasis objects to form the composite basis. The total dimension
+        is calculated as the product of the dimensions of each `RDBasis` object
         in the list.
 
     Notes:
     ------
-    The composite basis is formed by taking the Kronecker product of the 
-    individual basis matrices and creating symbolic basis elements as 
+    The composite basis is formed by taking the Kronecker product of the
+    individual basis matrices and creating symbolic basis elements as
     products of the basis elements of the constituent `RDBasis` objects.
 
-    The normalization factor for the composite basis is computed based on 
+    The normalization factor for the composite basis is computed based on
     the trace of the matrix representation of the basis elements.
     """
 
@@ -1379,8 +1410,8 @@ class RDCompositeBasis:
         Parameters:
         -----------
         bases : list[RDBasis]
-            A list of `RDBasis` objects to form the composite basis. The total 
-            dimension is calculated as the product of the dimensions of each 
+            A list of `RDBasis` objects to form the composite basis. The total
+            dimension is calculated as the product of the dimensions of each
             `RDBasis` object in the list.
         """
         self.bases = bases
@@ -1393,8 +1424,7 @@ class RDCompositeBasis:
             # Create the symbolic composite basis elements.
             self.basis.append(Mul(*[1 if p_.is_identity else p_ for p_ in p]))
             # Create the matrix representations of the composite basis elements.
-            self.basis_matrices.append(
-                kronecker_product(*[basis.matrix for basis in p]))
+            self.basis_matrices.append(kronecker_product(*[basis.matrix for basis in p]))
 
         # Convert the basis to a NumPy array.
         self.basis = np_array(self.basis)
@@ -1405,8 +1435,10 @@ class RDCompositeBasis:
             self.basis_ling_alg_norm = self.dim
         else:
             # Compute the normalization factor based on the trace of the matrix representation of the basis elements.
-            self.basis_ling_alg_norm =  np_array([nsimplify((matrix.T.conjugate() @ matrix).trace()) for matrix in self.basis_matrices])
-            
+            self.basis_ling_alg_norm = np_array(
+                [nsimplify((matrix.T.conjugate() @ matrix).trace()) for matrix in self.basis_matrices]
+            )
+
         self.__elements_projected = []
         for i in range(self.dim):
             for j in range(self.dim):
@@ -1422,32 +1454,37 @@ class RDCompositeBasis:
         Parameters:
         -----------
         to_be_projected : ndarray
-            The matrix to be projected onto the composite basis. It should be compatible 
+            The matrix to be projected onto the composite basis. It should be compatible
             with the dimensions of the composite basis.
 
         Returns:
         --------
         ndarray or int:
-            The projected representation of the input matrix in the composite basis. 
-            If the first coefficient equals 1 and all other coefficients are zero, 
-            returns 1; otherwise, returns the expanded result of the basis coefficients 
+            The projected representation of the input matrix in the composite basis.
+            If the first coefficient equals 1 and all other coefficients are zero,
+            returns 1; otherwise, returns the expanded result of the basis coefficients
             dot product with the composite basis.
 
         Notes:
         ------
-        The projection is performed by computing the coefficients of the input matrix 
-        in terms of the composite basis elements, normalizing the coefficients using 
+        The projection is performed by computing the coefficients of the input matrix
+        in terms of the composite basis elements, normalizing the coefficients using
         the `basis_ling_alg_norm`.
         """
-        basis_coeffs = np_vectorize(cancel)(np_trace([matrix.T.conjugate() @ to_be_projected for matrix in self.basis_matrices],
-                                                     # Compute the coefficients of the input matrix in terms of the composite basis elements.
-                                                     axis1=1, axis2=2))
+        basis_coeffs = np_vectorize(cancel)(
+            np_trace(
+                [matrix.T.conjugate() @ to_be_projected for matrix in self.basis_matrices],
+                # Compute the coefficients of the input matrix in terms of the composite basis elements.
+                axis1=1,
+                axis2=2,
+            )
+        )
 
         # Normalize the coefficients using the `basis_ling_alg_norm`.
         basis_coeffs /= self.basis_ling_alg_norm
 
         return basis_coeffs.dot(self.basis).expand()
-    
+
     def project(self, to_be_projected):
         """
         Projects a given matrix onto the composite basis.
@@ -1467,7 +1504,7 @@ class RDCompositeBasis:
         ValueError
             If the matrix to be projected has incorrect dimensions.
         """
-        coeffs =  np_array(to_be_projected, dtype=object)
+        coeffs = np_array(to_be_projected, dtype=object)
         return np_sum(coeffs * self.__elements_projected).expand()
 
 
@@ -1491,21 +1528,20 @@ class RDSymbol(Symbol):
         return self._order
 
     def __new__(cls, name, *args, **kwargs):
-        order = kwargs.pop('order', 0)
-        overwrite = kwargs.pop('overwrite', False)
+        order = kwargs.pop("order", 0)
+        overwrite = kwargs.pop("overwrite", False)
         if name in global_variables and not overwrite:
             raise ValueError(f'{name} is a reserved name. Import "{name}" from SymPT instead.')
         obj = Symbol.__new__(cls, name, *args, **kwargs)
         if isinstance(order, complex):
-            raise ValueError('Order must be real.')
+            raise ValueError("Order must be real.")
         obj._order = order
         return obj
-    
+
 
 def get_matrix(term_finite, subspaces):
     # Create a dictionary with the subspaces as keys and the identity matrix as values
-    finite_operators = {subspace.name: eye(
-        subspace.dim) for subspace in subspaces}
+    finite_operators = {subspace.name: eye(subspace.dim) for subspace in subspaces}
 
     for operator in term_finite:
         exponent = 1
@@ -1520,5 +1556,6 @@ def get_matrix(term_finite, subspaces):
     # Create the finite matrix by taking the kronecker product of the finite operators
     return kronecker_product(*list(finite_operators.values()))
 
-hbar = RDSymbol('hbar', order=0, positive=True, real=True, overwrite=True)
-t = RDSymbol('t', order=0, real=True, overwrite=True)
+
+hbar = RDSymbol("hbar", order=0, positive=True, real=True, overwrite=True)
+t = RDSymbol("t", order=0, real=True, overwrite=True)
