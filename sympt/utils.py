@@ -1170,33 +1170,26 @@ def extract_frequencies(term):
 
 def partitions(n):
     """
-    Generates ordered tuples of integers that sum to n (mostly used in keeping track of nested commutators).
+    Generates every ordered tuple of positive integers that sums to n (the compositions of n), each once.
 
-    Every ordered tuple of positive integers summing to n (composition) appears twice: as it is and with a
-    leading 0, for example ``(2, 1)`` and ``(0, 2, 1)`` for n = 3.
+    The same tuples as ``P(n)``, in another order. (Before SymPT 1.3 every tuple appeared twice, once with a
+    leading 0, and ``partitions(0)`` was ``[(0,)]``.)
 
     Parameters
     ----------
     n : int
-        The integer to partition.
+        The integer to split.
 
     Returns
     -------
-    list
-        A list of tuples; ``[(0,)]`` for n = 0.
+    list of tuple
+        The tuples, for example ``[(3,), (1, 2), (2, 1), (1, 1, 1)]`` for n = 3; ``[()]`` for n = 0 (the empty
+        tuple is the one way to sum to 0).
     """
-
-    # Base case: if n is 0, return a single partition containing only (0,)
     if n == 0:
-        return [(0,)]
-
-    # Start with the partition of n as a single tuple
-    parts = [(n,)]
-    for i in range(1, n + 1):  # Start from 1 to avoid infinite recursion with zero
-        for p in partitions(n - i):
-            parts.append(p + (i,))
-
-    return parts
+        return [()]
+    # the last part i, after every composition of what is left
+    return [p + (i,) for i in range(n, 0, -1) for p in partitions(n - i)]
 
 
 # Ordered tuples of perturbative orders: the solver uses them to collect the products of lower-order terms that

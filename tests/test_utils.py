@@ -8,7 +8,15 @@ import pytest
 import sympy as sp
 
 from sympt import BosonOp, Dagger, RDSymbol, t
-from sympt.utils import extract_frequencies, get_count_boson, get_order, group_by_operators, group_by_order
+from sympt.utils import (
+    P,
+    extract_frequencies,
+    get_count_boson,
+    get_order,
+    group_by_operators,
+    group_by_order,
+    partitions,
+)
 
 
 @pytest.fixture
@@ -32,6 +40,15 @@ def test_order_of_symbols_and_powers(symbols):
     assert get_order(x0)[0] == 0
     assert get_order(g**3)[0] == 3
     assert get_order(sp.conjugate(g))[0] == 1
+
+
+def test_partitions_are_each_composition_once():
+    # every composition used to appear twice, once with a leading 0
+    assert partitions(3) == [(3,), (1, 2), (2, 1), (1, 1, 1)]
+    assert partitions(0) == [()]
+    for n in range(1, 7):
+        assert len(partitions(n)) == 2 ** (n - 1)
+        assert sorted(partitions(n)) == sorted(P(n))
 
 
 def test_functions_of_a_perturbation(symbols):
