@@ -500,8 +500,8 @@ class EffectiveFrame:
             Values for symbols ({symbol: value}), substituted into each order of `H` and `V` in `solve`, after the
             perturbative orders have been determined (default is None).
         verbose : bool, optional
-            If False, progress bars are hidden and the module's logger only shows errors; this logger setting
-            stays for later EffectiveFrame objects too (default is True).
+            If False, this frame shows no progress bars and no information messages; warnings and errors are
+            always shown (default is True).
 
         Raises
         ------
@@ -537,12 +537,23 @@ class EffectiveFrame:
         self.commutation_relations = self.get_commutation_relations()
 
         self.verbose = verbose
-        if not verbose:
-            logger.setLevel("ERROR")
 
         self.formatter()
 
-        logger.info("The EffectiveFrame object has been initialized successfully.")
+        self._info("The EffectiveFrame object has been initialized successfully.")
+
+    def _info(self, message):
+        """
+        Logs an information message if this frame is verbose. (Each frame decides for itself: setting the shared
+        logger's level for a quiet frame used to silence every later frame too.)
+
+        Parameters
+        ----------
+        message : str
+            The message.
+        """
+        if self.verbose:
+            logger.info(message)
 
     def get_commutation_relations(self):
         """
@@ -581,7 +592,7 @@ class EffectiveFrame:
             raise ValueError("Subspaces must be provided when the Hamiltonian contains RDOperator objects.")
 
         if isinstance(self.H_input, Matrix):
-            logger.info("Creating the EffectiveFrame object with matrix form.")
+            self._info("Creating the EffectiveFrame object with matrix form.")
             if self.V_input is not None and not isinstance(self.V_input, Matrix):
                 raise ValueError("The type of V and H must be the same.")
 
@@ -635,14 +646,14 @@ class EffectiveFrame:
             if mask is not None:
                 mask = None
                 # If the mask is used in the full diagonalization mode, it will be ignored
-                logger.info("The mask is not used in the full diagonalization mode and it will be ignored")
+                self._info("The mask is not used in the full diagonalization mode and it will be ignored")
 
             def b_p(x):
                 return separate_diagonal_off_diagonal(x[0] + x[1])
 
         # Check if the perturbative interaction will be added to the full Hamiltonian
         if self.V_input is not None and method != "SW":
-            logger.info("The perturbative interaction will be added to the full Hamiltonian")
+            self._info("The perturbative interaction will be added to the full Hamiltonian")
             # Add the perturbative interaction to the Hamiltonian
             self.__H_old = (self.H_input + self.V_input).expand()
             # Set the perturbative interaction to zero
@@ -773,7 +784,7 @@ class EffectiveFrame:
             self.__is_frequency_perturbative = self.__frequency_order > 0
 
         if self.__do_substitute:
-            logger.info("Substituting the symbol values in the Hamiltonian and perturbative interactions.")
+            self._info("Substituting the symbol values in the Hamiltonian and perturbative interactions.")
             self.__Hs = {k: v.subs(self.symbol_values) for k, v in self.__Hs.items()}
             self.__Vs = {k: v.subs(self.symbol_values) for k, v in self.__Vs.items()}
 
@@ -921,7 +932,7 @@ class EffectiveFrame:
             if CONVERTED_RESULT.match(name):
                 delattr(self, name)
 
-        logger.info(
+        self._info(
             "The Hamiltonian has been solved successfully. Please use the get_H method to get the result in the desired form."
         )
 
@@ -960,7 +971,7 @@ class EffectiveFrame:
 
         if "operator" in return_form:
             if self.subspaces is None and O_final.expr[0].fn.shape[0] > 1:
-                logger.info(
+                self._info(
                     "Subspaces were not provided. Creating a finite subspace with the same dimension as the Hamiltonian."
                 )
                 finite_subspace = RDBasis("f", self.H_input.shape[0])
@@ -1168,12 +1179,11 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
+        if not hasattr(self, "_EffectiveFrame__Hs_final"):
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
         return_form = self.__return_form if return_form is None else return_form
         # Filter out entries with empty expressions.
         self.__Hs_final = {k: v for k, v in self.__Hs_final.items() if v.expr.shape[0] != 0}
-
-        if not hasattr(self, "_EffectiveFrame__Hs_final"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
 
         cache_attrs = {
             "operator": ("_EffectiveFrame__H_operator_form", "_EffectiveFrame__H_operator_form_corrections"),
@@ -1368,4 +1378,4 @@ class EffectiveFrame:
             extra = return_form.split("_")[1] if "_" in return_form else self.__return_form
             return_form = "dict" + f"_{extra}"
 
-        return self.__prepare_result(result, return_form, disable=False)
+        return self.__prepare_result(result, return_form, disable=not self.verbose)
