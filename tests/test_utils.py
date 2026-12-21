@@ -1,5 +1,9 @@
 """utils.py: the type dispatch (multimethod), every registered type reaching its function, and grouping by operators."""
 
+import os
+import subprocess
+import sys
+
 import pytest
 import sympy as sp
 
@@ -124,3 +128,33 @@ def test_extract_frequencies():
     for term in (t * x, t * sp.exp(x)):
         with pytest.raises(ValueError, match="not of the form exp"):
             extract_frequencies(term)
+
+
+def test_results_do_not_depend_on_the_hash_seed():
+    # the bosonic modes were numbered in the order of a set, which changes from run to run (hash randomization), and
+    # with them the order of the terms in the results. A set's order only shows across processes.
+    code = """
+from sympt import BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
+from sympt.utils import count_bosonic_subspaces
+w = [RDSymbol(f"w{i}", order=0, positive=True) for i in range(3)]
+g = RDSymbol("g", order=1, positive=True)
+spin = RDBasis("sigma", dim=2)
+modes = [BosonOp(name) for name in ("c", "a", "b")]
+H0 = sum(wi * Dagger(m) * m for wi, m in zip(w, modes)) + w[0] * spin.basis[3]
+V = g * spin.basis[1] * sum(m + Dagger(m) for m in modes)
+frame = EffectiveFrame(H0, V, subspaces=[spin], verbose=False)
+frame.solve(max_order=2, method="SW")
+print(list(count_bosonic_subspaces(H0)))
+print(frame.get_H(return_form="dict_operator"))
+"""
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            capture_output=True,
+            text=True,
+        ).stdout
+        for seed in range(6)
+    }
+    assert len(outputs) == 1, outputs
+    assert outputs.pop().startswith("[Dagger(a)*a, Dagger(b)*b, Dagger(c)*c]")
