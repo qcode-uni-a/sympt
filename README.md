@@ -48,7 +48,7 @@ SymPT is a symbolic perturbative transformation tool built to help researchers a
 ## Installation
 
 ### From PyPI
-Make sure to install SymPT on a new python environment. To do so, you can use the Anaconda distribution platform
+Make sure to install SymPT in a new Python environment. To do so, you can use the Anaconda distribution platform:
 ```bash
 conda create -n sympt python
 ```
@@ -65,7 +65,7 @@ To install SymPT from the source code, clone the repository and install dependen
 
 ```bash
 git clone https://github.com/qcode-uni-a/sympt.git
-cd SymPT
+cd sympt
 conda activate sympt
 pip install .
 ```
@@ -73,6 +73,7 @@ pip install .
 SymPT depends on Python 3.11+ and the following libraries:
 - `sympy`: For symbolic computations.
 - `numpy`: For matrix operations.
+- `tqdm`, `colorama`, `multimethod`, `ipython`: For progress bars, colored messages, dispatch and display.
 - (Optional) `matplotlib`: For visualizing results.
 
 ---
@@ -83,13 +84,13 @@ SymPT depends on Python 3.11+ and the following libraries:
 
 1. **Define Symbols and Basis**: Use `RDSymbol` and `RDBasis` to construct system components.
 2. **Set Up EffectiveFrame**: Initialize the transformation frame with the Hamiltonian.
-3. **Solve the Transformation**: Specify the perturbation order and method (`SWT`, `FD`, or `ACE`).
+3. **Solve the Transformation**: Specify the perturbation order and method (`"SW"`, `"FD"`, or `"ACE"`).
 4. **Extract Results**: Retrieve the effective Hamiltonian or rotate operators into the new frame.
 
 ---
 
 ### Examples
-Here we include two example cases of how to use SymPT. Find more within the Examples folder of this project.
+Here we include two example cases of how to use SymPT. Find more in the `examples` folder of this project.
 #### Example 1: Schrieffer-Wolff Transformation (SWT)
 
 ```python
@@ -106,7 +107,7 @@ s0, sx, sy, sz = spin.basis
 H = omega * sz
 V = g * sx
 
-# Setup EffectiveFrame
+# Set up EffectiveFrame
 eff_frame = EffectiveFrame(H, V, subspaces=[spin])
 eff_frame.solve(max_order=2, method="SW")
 H_eff = eff_frame.get_H(return_form="operator")
@@ -160,13 +161,14 @@ display(H_eff)
 - Central class for setting up and solving perturbative transformations.
 - Methods:
   - `.solve()`: Perform the transformation.
-  - `.get_H()`: Retrieve the effective Hamiltonian.
+  - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
+  - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
   - `.rotate()`: Rotate operators into the new frame.
 
 ### Block
 
 - Used in ACE transformations to specify couplings to eliminate.
-- Example: `mask = Block(fin=a)`
+- Example: `mask = Block(fin=sx, inf=a, subspaces=[spin])`
 
 ---
 
@@ -190,7 +192,7 @@ Targets specific off-diagonal couplings for elimination, allowing flexible trans
 
 - **`display_dict`**: Enhanced dictionary printing for Hamiltonians.
 - **`group_by_operators`**: Groups terms by their operator components.
-- **`get_block_mask`**: Simplifies block-off diagonal mask creation.
+- **`get_block_mask`**: Simplifies block-off-diagonal mask creation.
 
 ---
 

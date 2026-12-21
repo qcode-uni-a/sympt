@@ -9,29 +9,34 @@ DOI: https://doi.org/10.48550/arXiv.2412.10240
 
 Description:
 ------------
-This module contains various utility functions that support the PySW package. These utilities include functions
-for manipulating symbolic quantum operators, boson counting, creating multiplicative groups, and simplifying expressions.
+This module contains utility functions that support the SymPT package: finding the perturbative order of terms,
+counting bosons, turning expressions into multiplicative groups (`MulGroup`), applying commutation relations,
+and helpers for the solver and for displaying results.
 
 Functions:
 ----------
-1. `get_order`: Determines the order of a given expression or symbolic term.
-2. `group_by_order`: Groups terms in an expression by their order.
-3. `get_count_boson`: Returns the count of bosonic operators for a given operator.
-4. `count_bosons`: Counts bosons in a given structure.
-5. `count_bosonic_subspaces`: Determines the number of bosonic subspaces in a Hamiltonian.
-6. `domain_expansion`: Expands a term over the given domains (finite, infinite).
-7. `apply_commutation_relations`: Applies commutation relations to simplify expressions.
-8. `separate_diagonal_off_diagonal`: Separates diagonal and off-diagonal terms in an expression.
-9. `memoized`: A memoization decorator for caching function results.
-10. `partitions`: Generates integer partitions.
-11. `commutator`: Computes the commutator of two operators.
-12. `display_dict`: Displays a dictionary of LaTeX expressions.
-13. `group_by_operators`: Groups terms in an expression by quantum operators.
-14. `get_perturbative_expression`: Constructs a perturbative expansion of a given expression.
-15. `get_matrix`: Generates matrix representations for quantum operators.
-16. `get_boson_matrix`: Generates matrix representations for bosonic operators.
-17. 'T': Generates list of length-n partitions whose sum is fixed by input parameter.
-18. 'P': Generates union of Ts whose sum is less or equal than provided parameter.
+1. `register_each`: Registers one function on a multimethod for each of several types.
+2. `get_order`: Determines the perturbative order and the kind (finite, infinite, other) of a factor.
+3. `group_by_order`: Groups the terms of an expression or matrix by their perturbative order.
+4. `get_count_boson`: Returns how much a bosonic factor changes the boson number.
+5. `count_bosons`: Counts the net change of the boson number of each bosonic mode in a term.
+6. `count_bosonic_subspaces`: Gives each bosonic mode of a Hamiltonian an index.
+7. `domain_expansion`: Turns a term grouped by `group_by_order` into a `MulGroup`.
+8. `apply_substitutions`: Applies substitutions to the bosonic (infinite) part of an expression.
+9. `apply_commutation_relations`: Applies commutation relations to the bosonic (infinite) part of an expression.
+10. `extract_ns`: Rewrites bosonic operators so that number operators stand to the left.
+11. `separate_diagonal_off_diagonal`: Separates diagonal and off-diagonal terms in an expression.
+12. `get_block_mask`: Creates a mask selecting the couplings between different blocks.
+13. `memoized`: A memoization decorator for caching function results.
+14. `commutator`: Computes the commutator of two operators.
+15. `create_nest_commute`: Creates a memoized function for nested commutators.
+16. `display_dict`: Displays a dictionary of expressions in LaTeX.
+17. `group_by_operators`: Groups terms in an expression by quantum operators.
+18. `get_perturbative_expression`: Splits an expression into `Expression` objects by perturbative order.
+19. `extract_frequencies`: Returns the factor multiplying t in the exponent of a time-dependent term.
+20. `partitions`: Generates ordered tuples of integers that sum to n.
+21. `T`: Generates the ordered tuples of a given length of positive integers that sum to a given order.
+22. `P`: Generates the ordered tuples of positive integers of any length that sum to a given order.
 
 Dependencies:
 -------------
@@ -64,6 +69,7 @@ from sympy.physics.quantum.boson import BosonOp
 
 # Local application/library imports
 from sympt.classes import Expression, MulGroup, RDOperator, RDSymbol, get_matrix, t
+from sympt.compat import warn_renamed
 
 
 def register_each(method, *types):
@@ -75,6 +81,18 @@ def register_each(method, *types):
     metaclass conflict), so a function shared by several sympy types is registered
     once per type instead. (Not ``method.register(tp)``: sympy classes have
     ``__annotations__``, so register would take the class for the function.)
+
+    Parameters
+    ----------
+    method : multimethod
+        The multimethod to register the function on.
+    *types : type
+        The argument types to register the function for, one registration each.
+
+    Returns
+    -------
+    callable
+        A decorator that registers the decorated function and returns it unchanged.
     """
 
     def decorate(func):
@@ -97,17 +115,17 @@ def register_each(method, *types):
 @multimethod
 def get_order(factor: RDOperator):
     """
-    Determines the order of a quantum operator.
+    Determines the order of a finite-dimensional operator.
 
     Parameters
     ----------
     factor : RDOperator
-        The quantum operator to evaluate.
+        The operator to evaluate.
 
     Returns
     -------
     tuple
-        The order and the classification of the operator ('finite' or 'infinite').
+        ``(0, ('finite', None))``: operators have order 0, the perturbative order is carried by the symbols.
     """
     return 0, ("finite", None)
 
@@ -125,7 +143,7 @@ def get_order(factor: BosonOp):
     Returns
     -------
     tuple
-        The order and the classification ('infinite') with its associated key.
+        ``(0, ('infinite', key))``, where ``key`` is the number operator ``Dagger(a) * a`` of the operator's mode.
     """
     key = Dagger(factor) * factor if factor.is_annihilation else factor * Dagger(factor)
     return 0, ("infinite", key)
@@ -134,17 +152,25 @@ def get_order(factor: BosonOp):
 @register_each(get_order, exp, cos, sin)
 def _get_order_function(factor):
     """
-    Determines the order of a sine expression.
+    Determines the order of an exponential, cosine or sine of a scalar expression.
+
+    The order is that of the leading term of the Taylor expansion: sin(x) = x - x^3/3! + ... has the order of
+    its argument, while exp(x) and cos(x) start at 1 and have order 0.
 
     Parameters
     ----------
-    factor : sin
-        The sine expression to evaluate.
+    factor : exp, cos or sin
+        The function to evaluate.
 
     Returns
     -------
     tuple
-        The order and its classification ('other').
+        The order and the classification ``('other', None)``.
+
+    Raises
+    ------
+    ValueError
+        If the argument of the function contains operators.
     """
     order, (o_type, o_key) = get_order(factor.args[0])  # Taylor expansion of sin(x) = x - x^3/3! + x^5/5! - ...
     if o_type != "other":
@@ -157,17 +183,17 @@ def _get_order_function(factor):
 @register_each(get_order, int, float, complex, Integer, Float, ImaginaryUnit, One, Rational, Half, Pi)
 def _get_order_number(factor):
     """
-    Determines the order of basic numeric types.
+    Determines the order of a number.
 
     Parameters
     ----------
-    factor : Union[int, float, complex, etc.]
+    factor : int, float, complex or a sympy number (Integer, Float, I, One, Rational, Half, pi)
         A numeric factor.
 
     Returns
     -------
     tuple
-        The order and its classification ('other').
+        ``(0, ('other', None))``.
     """
     return 0, ("other", None)
 
@@ -185,7 +211,7 @@ def get_order(factor: Pow):
     Returns
     -------
     tuple
-        The order and its classification.
+        The order of the base times the exponent, and the classification of the base.
     """
     base_order, (o_type, o_key) = get_order(factor.base)
 
@@ -205,11 +231,16 @@ def get_order(factor: conjugate):
     Returns
     -------
     tuple
-        The order and its classification ('other').
+        The order and classification of the conjugated expression.
+
+    Raises
+    ------
+    ValueError
+        If the conjugated expression contains operators.
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError("Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugates of operators are not yet supported.")
     return get_order(factor)
 
 
@@ -226,7 +257,8 @@ def get_order(factor: Symbol):
     Returns
     -------
     tuple
-        The order and its classification ('other').
+        The order of the symbol (its ``order`` for an RDSymbol, 0 for any other Symbol) and the classification
+        ``('other', None)``.
     """
     if isinstance(factor, RDSymbol):
         return factor.order, ("other", None)
@@ -236,7 +268,9 @@ def get_order(factor: Symbol):
 @multimethod
 def get_order(expr: Expr):
     """
-    Determines the order of an expression.
+    Determines the order of an expression not covered by the other versions, such as the base of a power.
+
+    A product has the sum of the orders of its factors; a sum has the order shared by all its terms.
 
     Parameters
     ----------
@@ -246,7 +280,13 @@ def get_order(expr: Expr):
     Returns
     -------
     tuple
-        The order and its classification ('other').
+        The order and the classification ``('other', None)``, for a product or a sum; None for any other expression.
+
+    Raises
+    ------
+    ValueError
+        If the expression contains bosonic or finite operators (such as the base of 1/(a + x)), or if it is a sum
+        of terms with different orders.
     """
     ops = list(expr.atoms(BosonOp) | expr.atoms(RDOperator))
     if len(ops) > 0:
@@ -268,27 +308,31 @@ def get_order(expr: Expr):
 @multimethod
 def group_by_order(expr: Expr):
     """
-    Groups terms in an expression by their order, separating finite and infinite terms.
+    Groups the terms of an expression by their perturbative order, splitting each term's factors into
+    scalar factors, finite operators and bosonic (infinite) operators.
 
     Parameters
     ----------
     expr : Expr
-        The expression to group.
+        The expression to group. It is expanded first.
 
     Returns
     -------
     dict
-        A dictionary mapping orders to terms in the expression.
+        A dictionary mapping each order (the sum of the orders of a term's factors) to the list of its terms:
 
-        {order: [{'other': [other_factors], 'finite': [finite_operators], 'infinite': {infinite_operators}}, ...]}
+        {order: [{'other': [other_factors], 'finite': [finite_operators],
+                  'infinite': {number_operator: [bosonic_factors]}}, ...]}
 
+        The bosonic factors are grouped by the number operator of their mode, in the order they appear.
     """
     terms = expr.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
     result = {}
     for term in terms:  # Iterate over the terms to group them by order
         order = 0  # Initialize the order for the current term
         factors = term.as_ordered_factors()  # Get the factors of the term
-        # Initialize the result dictionary. Finite contains the finite operators, infinite contains the infinite operators and other contains the rest of the factors.
+        # Initialize the result dictionary. Finite contains the finite operators, infinite the bosonic operators
+        # (by the number operator of their mode) and other the rest of the factors.
         result_dict = {"other": [], "finite": [], "infinite": {}}
         for factor in factors:
             factor_order, (factor_type, factor_key) = get_order(
@@ -312,19 +356,23 @@ def group_by_order(expr: Expr):
 @register_each(group_by_order, Matrix, ImmutableDenseMatrix)
 def _group_by_order_matrix(expr):
     """
-    Groups terms in a matrix by their order, separating finite and infinite terms.
+    Groups the terms of the elements of a matrix by their perturbative order.
+
+    Each non-zero element is grouped as with ``group_by_order`` for an expression, and a projector (a matrix of
+    the same shape with a single 1 at the element's position) is appended to the 'other' factors of its terms.
 
     Parameters
     ----------
-    expr : Matrix
+    expr : Matrix or ImmutableDenseMatrix
         The matrix to group.
 
     Returns
     -------
     dict
-        A dictionary mapping orders to terms in the matrix.
+        A dictionary mapping each order to the list of its terms, as for an expression:
 
-        {order: [{'other': [other_factors], 'finite': [finite_operators], 'infinite': {infinite_operators}}, ...]}
+        {order: [{'other': [other_factors, projector], 'finite': [finite_operators],
+                  'infinite': {number_operator: [bosonic_factors]}}, ...]}
     """
     if isinstance(expr, ImmutableDenseMatrix):
         expr = Matrix(expr)
@@ -354,7 +402,7 @@ def _group_by_order_matrix(expr):
 @multimethod
 def get_count_boson(factor: BosonOp):
     """
-    Returns the count of bosons for a given bosonic operator.
+    Returns how much a bosonic operator changes the boson number.
 
     Parameters
     ----------
@@ -364,7 +412,7 @@ def get_count_boson(factor: BosonOp):
     Returns
     -------
     int
-        The boson count (+1 or -1 depending on creation/annihilation).
+        +1 for a creation operator, -1 for an annihilation operator.
     """
     return (-1) ** factor.is_annihilation
 
@@ -372,17 +420,17 @@ def get_count_boson(factor: BosonOp):
 @multimethod
 def get_count_boson(factor: Pow):
     """
-    Returns the boson count for a power of a bosonic operator.
+    Returns how much a power of a bosonic operator changes the boson number.
 
     Parameters
     ----------
     factor : Pow
-        A power expression of a bosonic operator.
+        A power of a bosonic operator.
 
     Returns
     -------
-    int
-        The boson count.
+    int or Expr
+        The count of the base times the exponent.
     """
     return get_count_boson(factor.base) * factor.exp
 
@@ -390,7 +438,7 @@ def get_count_boson(factor: Pow):
 @multimethod
 def get_count_boson(factor: conjugate):
     """
-    Returns the boson count for a conjugate expression.
+    Returns the boson count of a conjugate expression, which is that of the conjugated expression.
 
     Parameters
     ----------
@@ -400,11 +448,16 @@ def get_count_boson(factor: conjugate):
     Returns
     -------
     int
-        The boson count.
+        The boson count of the conjugated expression.
+
+    Raises
+    ------
+    ValueError
+        If the conjugated expression contains operators.
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError("Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugates of operators are not yet supported.")
     return get_count_boson(factor)
 
 
@@ -413,12 +466,12 @@ def get_count_boson(factor: conjugate):
 )
 def _get_count_boson_trivial(factor):
     """
-    Returns zero boson count for a trivial factor.
+    Returns a zero boson count for a factor without bosonic operators.
 
     Parameters
     ----------
-    factor : One
-        The trivial factor.
+    factor : RDSymbol, int, float, complex, a sympy number (Integer, Float, I, One, Half, Rational, pi) or exp
+        The factor.
 
     Returns
     -------
@@ -430,25 +483,25 @@ def _get_count_boson_trivial(factor):
 
 def count_bosons(factors: dict, structure={}):
     """
-    Counts the number of bosons in a given set of factors.
+    Counts the net change of the boson number of each bosonic mode in a set of bosonic factors.
 
     Parameters
     ----------
     factors : dict
-        A dictionary of factors grouped by subspace.
-
+        The bosonic factors grouped by the number operator of their mode, as in the 'infinite' part of a term
+        from ``group_by_order``.
     structure : dict, optional
-        A dictionary mapping subspaces to indices (default is an empty dictionary).
+        A dictionary mapping the number operator of each mode to its index, as from ``count_bosonic_subspaces``
+        (default is an empty dictionary).
 
     Returns
     -------
     ndarray
-        An array containing the boson count for each subspace.
+        An array of floats with, for each mode, the number of creation minus the number of annihilation operators.
     """
     result = np_zeros(len(structure))
     for subspace, operators in factors.items():
-        # It can be optimized
-        # factors = {subspace: [factor1, factor2, ...]}
+        # factors = {number operator of the mode: [factor1, factor2, ...]}
         for operator in operators:
             result[structure[subspace]] += get_count_boson(operator)
     return result
@@ -456,29 +509,30 @@ def count_bosons(factors: dict, structure={}):
 
 def count_bosonic_subspaces(H):
     """
-    Counts the number of distinct bosonic subspaces in a Hamiltonian.
+    Finds the distinct bosonic modes (subspaces) of a Hamiltonian and gives each an index.
 
     Parameters
     ----------
-    H : Expr
-        The Hamiltonian expression.
+    H : Expr or Matrix
+        The Hamiltonian.
 
     Returns
     -------
     dict
-        A dictionary mapping each subspace to a unique index.
+        A dictionary mapping the number operator ``Dagger(a) * a`` of each mode to a unique index, from 0.
     """
     count = 0
     structure = {}
     for a in H.atoms(BosonOp):
-        key = Dagger(a) * a if a.is_annihilation else a * Dagger(a)  # Get the key for the bosonic operator
+        # a and its creation operator share the key: the number operator of their mode
+        key = Dagger(a) * a if a.is_annihilation else a * Dagger(a)
         if key in structure:  # If the key is already in the structure, continue
             continue
         # Add the key to the structure with the current count
         structure[key] = count
         count += 1  # Increment the count
 
-    # The structure is a dictionary with the keys being the bosonic operators and the values being the corresponding indices for a unique subspace.
+    # The keys are the number operators of the modes, the values the index of each mode.
     return structure
 
 
@@ -493,28 +547,33 @@ def count_bosonic_subspaces(H):
 
 def domain_expansion(term: dict, structure={}, subspaces=None):
     """
-    Returns a corresponding MulGroup for a given term.
+    Returns the MulGroup of a term grouped by ``group_by_order``.
 
     Parameters
     ----------
-    term : dict   {'other':[], 'finite':[], 'infinite':[]}
-        A dictionary with keys 'other', 'finite', and 'infinite' representing the respective parts of the term.
+    term : dict
+        ``{'other': [...], 'finite': [...], 'infinite': {number_operator: [...]}}``: the scalar factors, the finite
+        operators and the bosonic factors (grouped by the number operator of their mode) of the term.
     structure : dict, optional
-        A dictionary mapping subspaces to indices (default is an empty dictionary).
-    subspaces : list, optional
-        A list of subspaces to consider (default is None).
+        A dictionary mapping the number operator of each bosonic mode to its index, as from
+        ``count_bosonic_subspaces`` (default is an empty dictionary).
+    subspaces : list of RDBasis, optional
+        The finite subspaces. If not given (default is None), the finite operators of the term are left out and
+        the MulGroup's function is the product of the scalar factors alone.
 
     Returns
     -------
     tuple
-        A tuple containing the resulting MulGroup and a boolean indicating if is diagonal.
+        The MulGroup (scalar factors times the matrix of the finite operators, the product of the bosonic factors of
+        each mode, the boson count of each mode, and the number operators) and a boolean telling whether the term is
+        diagonal: it changes no boson number and, with subspaces, its finite matrix is diagonal.
     """
 
-    # Count the bosons in the infinite part if there is no structure, return 0 (Diagonal operator on the infinite part)
+    # Net change of each mode's boson number; without bosonic modes there is nothing to change (diagonal)
     delta = count_bosons(term["infinite"], structure) if structure != {} else np_array([0])
     # Check if the infinite part is diagonal
     is_infinite_diagonal = np_all(delta == 0)
-    # Create an array of ones with the length of the structure if there is a structure, otherwise return 1 (Identity operator on the infinite part)
+    # One entry per mode, 1 (the identity) where the term has no operator of that mode; [1] without bosonic modes
     infinite_operators_array = np_ones(len(structure), dtype=object) if structure != {} else np_array([1])
 
     # Iterate over the infinite operators
@@ -526,7 +585,7 @@ def domain_expansion(term: dict, structure={}, subspaces=None):
     Ns = np_array(list(structure.keys()))
 
     if not subspaces:
-        # Return the MulGroup with the other factors, infinite operators, boson count, and subspaces
+        # Return the MulGroup with the other factors, infinite operators, boson count, and number operators
         return MulGroup(Mul(*term["other"]), infinite_operators_array, delta, Ns), is_infinite_diagonal
 
     finite_matrix = get_matrix(term["finite"], subspaces)  # Get the finite matrix
@@ -545,29 +604,34 @@ def domain_expansion(term: dict, structure={}, subspaces=None):
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                 APPLY COMMUTATION RELATIONS
     TO-DOS:
-        [x] This can be optized with general rules for commutation relations.
+        [x] This can be optimized with general rules for commutation relations.
         [ ] This can be parallelized over the terms.
         [ ] Can we optimize the while loop, maybe using wildcards?
-        [ ] Add checkings for the commutation relations, that's why commutation_relations is in a different function.
+        [ ] Add checks for the commutation relations, that's why apply_commutation_relations is a separate function.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
 
-def apply_substituitions(expr: Expression, subs: dict):
+def apply_substitutions(expr: Expression, subs: dict):
     """
-    Applies commutation relations to the infinite part of a given expression.
+    Applies substitutions to the infinite (bosonic) part of each MulGroup of an expression.
+
+    The substitutions are applied, and the result expanded, until the infinite part no longer changes (so
+    substitutions that keep changing it never return). Each entry of the infinite part is then split into its
+    terms, and every combination of one term per entry becomes a MulGroup, with the numerical coefficients of
+    the terms moved into its function. The boson counts and number operators are kept.
 
     Parameters
     ----------
     expr : Expression
-        The expression to which commutation relations are applied.
-    commutation_relations : dict
-        A dictionary of commutation relations to apply.
+        The expression to which the substitutions are applied.
+    subs : dict
+        The substitutions ``{old: new}``, such as commutation relations or the rules from ``extract_ns``.
 
     Returns
     -------
     Expression
-        A new expression after applying the commutation relations.
+        A new expression after applying the substitutions.
     """
 
     mul_groups = expr.expr
@@ -576,50 +640,33 @@ def apply_substituitions(expr: Expression, subs: dict):
         inf = group.inf  # Get the infinite part of the MulGroup
         fn = group.fn  # Get the function of the MulGroup
         delta = group.delta  # Get the boson count of the MulGroup
+        # Apply the substitutions to the infinite part
         inf_new = np_vectorize(
             lambda x: x.subs(subs).expand() if isinstance(x, Expr) else x,
-            otypes=[
-                # Apply the commutation relations to the infinite part
-                object
-            ],
+            otypes=[object],
         )(inf)
 
+        # A substitution can create new matches for the others, so repeat until nothing changes
         while np_any(inf_new != inf):
             # Can we optimize this?
             inf = inf_new
             inf_new = np_vectorize(
                 lambda x: x.subs(subs).expand() if isinstance(x, Expr) else x,
-                otypes=[
-                    # Apply the commutation relations to the infinite part
-                    object
-                ],
+                otypes=[object],
             )(inf)
 
+        # Get the terms of each entry of the infinite part
         inf_terms = np_vectorize(
-            lambda x: (
-                x.as_ordered_terms()
-                if isinstance(
-                    # Get the terms of the infinite part
-                    x,
-                    Expr,
-                )
-                else [x]
-            ),
+            lambda x: x.as_ordered_terms() if isinstance(x, Expr) else [x],
             otypes=[np_ndarray],
         )(inf)
-        product_terms = product(*inf_terms)  # Get the product of the terms
+        # Every combination of one term per entry
+        product_terms = product(*inf_terms)
 
         for new_inf in product_terms:
+            # Split each entry into its numerical coefficient and the rest
             coeff_inf_array = np_vectorize(
-                lambda x: (
-                    list(x.as_coeff_Mul())
-                    if isinstance(x, Expr)
-                    else [
-                        # Get the coefficient and the term of the infinite part
-                        x,
-                        1,
-                    ]
-                ),
+                lambda x: list(x.as_coeff_Mul()) if isinstance(x, Expr) else [x, 1],
                 otypes=[object],
             )(new_inf)
             # Get the coefficient of the infinite part
@@ -633,38 +680,56 @@ def apply_substituitions(expr: Expression, subs: dict):
     return result
 
 
+def apply_substituitions(expr: Expression, subs: dict):
+    """
+    The old spelling of `apply_substitutions`, still accepted with a ``FutureWarning``.
+    """
+    warn_renamed("apply_substituitions", "apply_substitutions")
+    return apply_substitutions(expr, subs)
+
+
 def apply_commutation_relations(expr: Expression, commutation_relations: dict):
     """
-    Applies commutation relations to the infinite part of a given expression.
+    Applies commutation relations to the infinite (bosonic) part of a given expression.
+
+    The same as ``apply_substitutions`` with the commutation relations as substitutions.
 
     Parameters
     ----------
     expr : Expression
         The expression to which commutation relations are applied.
     commutation_relations : dict
-        A dictionary of commutation relations to apply.
+        The commutation relations as substitutions ``{old: new}``.
 
     Returns
     -------
     Expression
         A new expression after applying the commutation relations.
     """
-    return apply_substituitions(expr, commutation_relations)
+    return apply_substitutions(expr, commutation_relations)
 
 
 def extract_ns(expr: Expression, structure: dict):
     """
-    Extracts the subspaces from the infinite part of a given expression.
+    Rewrites the infinite part of an expression so that the number operators stand to the left.
+
+    For each bosonic mode with number operator N = Dagger(a) * a, the rule
+    ``Dagger(a)**2 * a -> (N - 1) * Dagger(a)`` (from Dagger(a) N = (N - 1) Dagger(a)) is applied with
+    ``apply_substitutions``.
 
     Parameters
     ----------
     expr : Expression
-        The expression to extract subspaces from.
+        The expression to rewrite.
+    structure : dict
+        A dictionary mapping the number operator of each bosonic mode to its index, as from
+        ``count_bosonic_subspaces``.
 
     Returns
     -------
-    Expression
-        A new expression with the subspaces extracted.
+    tuple
+        The rewritten expression and the rules applied, ``{Dagger(a)**2 * a: (N - 1) * Dagger(a)}``. Without
+        bosonic modes (an empty structure), the expression unchanged and an empty dictionary.
     """
 
     if structure == {}:
@@ -675,7 +740,7 @@ def extract_ns(expr: Expression, structure: dict):
 
     ns_comm = dict(zip(Ads**2 * As, (Ns - 1) * Ads))
 
-    return apply_substituitions(expr, ns_comm), ns_comm
+    return apply_substitutions(expr, ns_comm), ns_comm
 
 
 """
@@ -691,6 +756,9 @@ def separate_diagonal_off_diagonal(expr: Expression):
     """
     Separates diagonal and off-diagonal terms in the given expression.
 
+    A MulGroup is diagonal where it changes no boson number and its function's matrix element is on the diagonal;
+    MulGroups that change a boson number are off-diagonal as a whole.
+
     Parameters
     ----------
     expr : Expression
@@ -699,7 +767,7 @@ def separate_diagonal_off_diagonal(expr: Expression):
     Returns
     -------
     tuple
-        A tuple containing two Expression objects: one for off-diagonal and another for diagonal terms.
+        Two Expression objects: the off-diagonal terms first, then the diagonal terms.
     """
     mul_groups = expr.expr
     if len(mul_groups) == 0:
@@ -731,17 +799,20 @@ def separate_diagonal_off_diagonal(expr: Expression):
 
 def get_block_mask(block_sizes):
     """
-    Generate a block structure with specified block sizes.
+    Creates a mask that selects the couplings between different blocks of a block-diagonal structure.
 
-    Parameters:
-    -----------
+    The mask can be used as the finite part of a ``Block`` to eliminate every coupling between the blocks.
+
+    Parameters
+    ----------
     block_sizes : list of int
-        List of block sizes for each section of the matrix
+        The size of each diagonal block, in order.
 
-    Returns:
-    --------
-    structure : numpy.ndarray
-        The generated block structure matrix
+    Returns
+    -------
+    numpy.ndarray
+        A square matrix of floats with side ``sum(block_sizes)``: 1 where the row and column belong to different
+        blocks, 0 inside the diagonal blocks.
     """
 
     # functions for generating blocks
@@ -751,7 +822,7 @@ def get_block_mask(block_sizes):
     def zero(i, j):
         return np_zeros((i, j))
 
-    n = len(block_sizes)  # initial block structure
+    n = len(block_sizes)  # number of blocks
     structure = []
 
     for i in range(n):
@@ -760,7 +831,7 @@ def get_block_mask(block_sizes):
             # Fill with zeros if i > j (lower triangle)
             if i > j:
                 row.append(zero(block_sizes[i], block_sizes[j]))
-            # Create block of ones for diagonal
+            # Zeros on the diagonal blocks: couplings inside a block are kept
             elif i == j:
                 row.append(zero(block_sizes[i], block_sizes[j]))
             # Fill with ones for upper triangle
@@ -770,7 +841,7 @@ def get_block_mask(block_sizes):
 
     structure = np_block(structure)  # Convert to numpy block matrix
 
-    structure = structure + structure.T  # Make symmetric
+    structure = structure + structure.T  # Make symmetric: the lower triangle mirrors the upper one
 
     return structure
 
@@ -779,12 +850,20 @@ class memoized(object):
     """
     A decorator class for memoization of function results to improve performance by caching outputs.
 
+    Results are cached by the positional arguments, which must be hashable; keyword arguments are not supported.
+    A result of None is not cached, so the function is called again for those arguments.
+
+    Parameters
+    ----------
+    func : callable
+        The function to decorate.
+
     Attributes
     ----------
     func : callable
         The function being decorated.
     cache : dict
-        A cache dictionary to store computed results.
+        A cache dictionary mapping the arguments to the computed results.
     """
 
     def __init__(self, func):
@@ -797,12 +876,13 @@ class memoized(object):
 
         Parameters
         ----------
-        args : tuple
-            Arguments to pass to the function.
+        *args
+            Positional arguments to pass to the function; they are the cache key.
 
         Returns
         -------
-        The return value of the function.
+        object
+            The return value of the function.
         """
         value = self.cache.get(args)
         if value is not None:
@@ -815,13 +895,13 @@ class memoized(object):
 
 def commutator(A: Union[MulGroup, Expression], B: Union[MulGroup, Expression]) -> Expression:
     """
-    Computes the commutator of two operators A and B.
+    Computes the commutator [A, B] = A B - B A of two operators, simplified.
 
     Parameters
     ----------
-    A : Expression
+    A : MulGroup or Expression
         The first operator.
-    B : Expression
+    B : MulGroup or Expression
         The second operator.
 
     Returns
@@ -833,6 +913,25 @@ def commutator(A: Union[MulGroup, Expression], B: Union[MulGroup, Expression]) -
 
 
 def create_nest_commute(Os_dicts, Ss):
+    """
+    Creates a memoized function for nested commutators of an operator with generators.
+
+    Parameters
+    ----------
+    Os_dicts : sequence or dict of dict
+        Operators by perturbative order: ``Os_dicts[Os_index][order]`` is the operator of that order. A missing
+        order counts as 0.
+    Ss : sequence or dict
+        The generators by perturbative order: ``Ss[order]``.
+
+    Returns
+    -------
+    memoized
+        A function ``nest_commute(parts, Os_index)`` that returns
+        ``[...[[O_{parts[0]}, S_{parts[1]}], S_{parts[2]}], ..., S_{parts[-1]}]`` with ``O = Os_dicts[Os_index]``.
+        ``parts`` must be a tuple (it is a cache key) of at least two orders.
+    """
+
     def nest_commute(parts, Os_index):
         if len(parts) == 2:
             Os = Os_dicts[Os_index]
@@ -844,12 +943,12 @@ def create_nest_commute(Os_dicts, Ss):
 
 def display_dict(dictionary):
     """
-    Displays a dictionary of LaTeX expressions in an IPython environment.
+    Displays a dictionary in an IPython environment, one ``key : value`` line per entry, rendered as LaTeX.
 
     Parameters
     ----------
     dictionary : dict
-        A dictionary with keys and values to be displayed.
+        A dictionary with keys and values to be displayed. Keys that are Expression objects are simplified first.
     """
     for key, value in dictionary.items():
         key = key.simplify() if isinstance(key, Expression) else key
@@ -954,21 +1053,27 @@ def group_by_operators(expr):
 
 def get_perturbative_expression(expr, structure, subspaces=None):
     """
-    Constructs a perturbative multipliccative group expansion of the given expression.
+    Splits an expression into perturbative orders, each as a sum of multiplicative groups (MulGroup).
 
     Parameters
     ----------
-    expr : Expression
+    expr : Expr or Matrix
         The expression to expand perturbatively.
     structure : dict
-        A dictionary mapping subspaces to indices.
-    subspaces : list
-        A list of subspaces to consider during expansion.
+        A dictionary mapping the number operator of each bosonic mode to its index, as from
+        ``count_bosonic_subspaces``.
+    subspaces : list of RDBasis, optional
+        The finite subspaces (default is None). Ignored when ``expr`` is a matrix.
 
     Returns
     -------
     dict
-        A dictionary mapping orders to their corresponding simplified expressions.
+        A dictionary mapping each order (int) to the simplified Expression of its terms.
+
+    Raises
+    ------
+    ValueError
+        If a term has a negative or a non-integer total order.
     """
     if isinstance(expr, Matrix) or isinstance(expr, ImmutableDenseMatrix):
         subspaces = None
@@ -980,7 +1085,7 @@ def get_perturbative_expression(expr, structure, subspaces=None):
         term_negative = [Mul(*terms["other"]) for terms in expr_ordered_dict[min_order]]
         error_message = "The expression contains the terms ["
         error_message += ", ".join([f"{term}" for term in term_negative])
-        error_message += f"] which have a total negative order {min_order}. Something on your definition is maybe wrong. Otherwise, consider redefining the unperturbed Hamiltonian."
+        error_message += f"] which have a total negative order {min_order}. Something in your definition may be wrong. Otherwise, consider redefining the unperturbed Hamiltonian."
         raise ValueError(error_message)
 
     is_integer_order = orders.astype(int) - orders
@@ -1004,6 +1109,28 @@ def get_perturbative_expression(expr, structure, subspaces=None):
 
 
 def extract_frequencies(term):
+    """
+    Returns the factor multiplying the time t in the exponent of a time-dependent term.
+
+    For a term proportional to exp(I * omega * t) it returns I * omega (the solver multiplies it by -I * hbar to
+    get the energy hbar * omega).
+
+    Parameters
+    ----------
+    term : Expr
+        A single term (not a sum of terms).
+
+    Returns
+    -------
+    Expr or int
+        The coefficient of t in the argument of the term's time-dependent exponential, or 0 if the term does not
+        depend on t or has no exponential.
+
+    Raises
+    ------
+    ValueError
+        If the term contains more than one time-dependent exponential.
+    """
     if not term.has(t):
         return 0
     term = sp_factor_terms(term)
@@ -1031,7 +1158,10 @@ def extract_frequencies(term):
 
 def partitions(n):
     """
-    Generates all partitions of the integer n. (Mostly used in keeping track of nested commutators)
+    Generates ordered tuples of integers that sum to n (mostly used in keeping track of nested commutators).
+
+    Every ordered tuple of positive integers summing to n (composition) appears twice: as it is and with a
+    leading 0, for example ``(2, 1)`` and ``(0, 2, 1)`` for n = 3.
 
     Parameters
     ----------
@@ -1041,7 +1171,7 @@ def partitions(n):
     Returns
     -------
     list
-        A list of tuples representing all unique partitions of n.
+        A list of tuples; ``[(0,)]`` for n = 0.
     """
 
     # Base case: if n is 0, return a single partition containing only (0,)
@@ -1057,16 +1187,53 @@ def partitions(n):
     return parts
 
 
-# Partitions for Least Action (LA) method
+# Ordered tuples of perturbative orders: the solver uses them to collect the products of lower-order terms that
+# contribute to a given order
 
 
-def T(order, lenght):
+def T(order, length=None, *, lenght=None):
+    """
+    Generates the ordered tuples of ``length`` positive integers that sum to ``order``.
+
+    Parameters
+    ----------
+    order : int
+        The sum of each tuple.
+    length : int
+        The number of integers in each tuple.
+    lenght : int, optional
+        The old spelling of ``length``, still accepted with a ``FutureWarning``.
+
+    Returns
+    -------
+    list of tuple
+        The tuples, for example ``[(1, 2), (2, 1)]`` for ``T(3, 2)``.
+    """
+    if lenght is not None:
+        warn_renamed("T(..., lenght=...)", "T(..., length=...)")
+        length = lenght
+    if length is None:
+        raise TypeError("T() missing required argument: 'length'")
     orders = range(1, order + 1)
-    tupples = product(orders, repeat=lenght)
-    return [t for t in tupples if sum(t) == order]
+    tuples = product(orders, repeat=length)
+    return [t for t in tuples if sum(t) == order]
 
 
 def P(order):
+    """
+    Generates the ordered tuples of positive integers of any length that sum to ``order``.
+
+    Parameters
+    ----------
+    order : int
+        The sum of each tuple.
+
+    Returns
+    -------
+    list of tuple
+        ``T(order, 1) + T(order, 2) + ... + T(order, order)``, for example
+        ``[(3,), (1, 2), (2, 1), (1, 1, 1)]`` for ``P(3)``.
+    """
     partitions = []
     for i in range(1, order + 1):
         partitions.extend(T(order, i))
