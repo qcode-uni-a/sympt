@@ -1087,7 +1087,8 @@ class MulGroup(Expr):
         MulGroup
             A new `MulGroup` representing the Hermitian conjugate.
         """
-        new_inf = np_vectorize(lambda x: Dagger(x), otypes=[object])(self.inf)
+        # sympify: Dagger leaves a Python int unevaluated (Dagger(1)), which then counts as an operator of its own
+        new_inf = np_vectorize(lambda x: Dagger(sympify(x)), otypes=[object])(self.inf)
         new_delta = -self.delta
         if self.fn.has(BosonOp):
             subs_dict = dict(zip(self.Ns, nsimplify(self.Ns - new_delta)))
