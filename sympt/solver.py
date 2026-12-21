@@ -60,7 +60,21 @@ from numpy import sum as np_sum
 from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import Add as sp_Add
-from sympy import I, ImmutableDenseMatrix, Matrix, Mul, MutableDenseMatrix, Pow, Rational, S, cos, exp, sin
+from sympy import (
+    Float,
+    I,
+    ImmutableDenseMatrix,
+    Matrix,
+    Mul,
+    MutableDenseMatrix,
+    Pow,
+    Rational,
+    S,
+    cos,
+    exp,
+    sin,
+    sympify,
+)
 from sympy import Matrix as sp_Matrix
 from sympy import Rational as sp_Rational
 from sympy import eye as sp_eye
@@ -202,6 +216,35 @@ def get_Eta(W_delta, P_, correct_denominator=False):
     return Eta
 
 
+def exact(expr):
+    """
+    Replaces the Floats of an energy denominator by rationals, as ``nsimplify`` does, but faster.
+
+    An expression without Floats is returned as it is. A single Float becomes the fraction with a denominator up to
+    1000 that has the same digits (0.333... gives 1/3), or else its exact decimal. ``nsimplify`` would search for a
+    closed form first: about 20 ms per number, and it sometimes finds a meaningless one, such as 6.143 as a product
+    of fractional powers of 2, 3, 5 and 7.
+
+    Parameters
+    ----------
+    expr : Expr
+        The expression.
+
+    Returns
+    -------
+    Expr
+        The expression without Floats.
+    """
+    expr = sympify(expr)
+    if expr.is_Float:
+        decimal = Rational(str(expr))
+        fraction = decimal.limit_denominator(1000)
+        return fraction if str(Float(fraction, precision=expr._prec)) == str(expr) else decimal
+    if not expr.has(Float) and (expr.free_symbols or expr.is_Rational):
+        return expr
+    return sp_nsimplify(expr)
+
+
 def w_uv_delta(H0_expr, uu, vv, Delta):
     """
     Computes the energy denominator of one matrix element, used to eliminate it.
@@ -226,7 +269,8 @@ def w_uv_delta(H0_expr, uu, vv, Delta):
     E = 0
     for mul_group in H0_expr.expr:
         Ns = np_vectorize(sp_simplify)(mul_group.inf)
-        js = np_zeros(Ns.shape)
+        # integer exponents: a float array made every exponent a Float (N**1.0) that nsimplify then had to undo
+        js = np_zeros(Ns.shape, dtype=object)
 
         for eta, n in enumerate(Ns):
             if n != 1:
@@ -239,7 +283,7 @@ def w_uv_delta(H0_expr, uu, vv, Delta):
         Epsilon_j = mul_group.fn
         E_mu = Epsilon_j[uu, uu]
         E_nu = Epsilon_j[vv, vv]
-        E += sp_nsimplify((E_mu * Mul(*(Ns**js)).simplify() - E_nu * Mul(*((Ns - Delta) ** js)).simplify()))
+        E += exact(E_mu * Mul(*(Ns**js)).simplify() - E_nu * Mul(*((Ns - Delta) ** js)).simplify())
 
     return E.expand().simplify()
 

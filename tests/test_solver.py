@@ -5,6 +5,7 @@ import pytest
 import sympy as sp
 
 from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
+from sympt.solver import exact
 
 
 def truncate(M, g, order):
@@ -203,3 +204,29 @@ def test_hamiltonian_and_subspaces_of_different_size(two_level):
     Omega, g, Spin, sx, sz = two_level
     with pytest.raises(ValueError, match="dimension of the finite subspaces 2 must be the same as the Hamiltonian's 3"):
         EffectiveFrame(sp.diag(1, 2, 3), g * sp.ones(3, 3), subspaces=[Spin], verbose=False)
+
+
+def test_exact_replaces_floats_by_rationals():
+    x = sp.Symbol("x")
+    assert exact(sp.Float(1 / 3)) == sp.Rational(1, 3)
+    assert exact(sp.Float(-0.5)) == -sp.Rational(1, 2)
+    assert exact(sp.Float(0)) == 0  # a degeneracy must stay an exact zero
+    # nsimplify gives a product of fractional powers of 2, 3, 5 and 7 for this one
+    assert exact(sp.Float(6.143)) == sp.Rational(6143, 1000)
+    value = sp.Float(-14.2613898564966)
+    assert exact(value).is_Rational and abs(sp.Float(exact(value)) - value) < 1e-13
+    assert exact(1.0 * x + 0.25) == x + sp.Rational(1, 4)
+    assert exact(x - sp.sqrt(2)) == x - sp.sqrt(2)
+
+
+def test_symbol_values_give_the_same_as_substituting_afterwards(two_level):
+    Omega, g, Spin, sx, sz = two_level
+    values = {Omega: 2.5, g: 0.1}
+    frames = [
+        EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], symbol_values=v, verbose=False) for v in (values, None)
+    ]
+    for frame in frames:
+        frame.solve(max_order=4, method="SW")
+    before, after = (frame.get_H(return_form="matrix") for frame in frames)
+    difference = before - after.subs(values)
+    assert all(abs(element) < 1e-12 for element in difference)
