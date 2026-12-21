@@ -34,6 +34,7 @@ from sympt.utils import (
     T,
     apply_commutation_relations,
     apply_substituitions,
+    apply_substitutions,
     commutator,
     count_bosonic_subspaces,
     count_bosons,
@@ -78,7 +79,8 @@ __all__ = [
     "P",
     "T",
     "apply_commutation_relations",
-    "apply_substituitions",
+    "apply_substitutions",
+    "apply_substituitions",  # the old spelling, with a FutureWarning
     "commutator",
     "count_bosonic_subspaces",
     "count_bosons",

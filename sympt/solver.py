@@ -77,7 +77,7 @@ from sympt.utils import (
     P,
     T,
     apply_commutation_relations,
-    apply_substituitions,
+    apply_substitutions,
     commutator,
     count_bosonic_subspaces,
     extract_frequencies,
@@ -877,8 +877,8 @@ class EffectiveFrame:
                     )
 
         if extract_ns:
-            self.__Hs_final = {k: (apply_substituitions(v, self.__ns)).simplify() for k, v in self.__Hs_final.items()}
-            self.__Up = {k: (apply_substituitions(v, self.__ns)).simplify() for k, v in self.__Up.items()}
+            self.__Hs_final = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Hs_final.items()}
+            self.__Up = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Up.items()}
 
         # Store the results
         self.__max_order = max_order
@@ -1144,7 +1144,7 @@ class EffectiveFrame:
         self.__Hs_final = {k: v for k, v in self.__Hs_final.items() if v.expr.shape[0] != 0}
 
         if not hasattr(self, "_EffectiveFrame__Hs_final"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the solver method first.")
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
 
         cache_attrs = {
             "operator": ("_EffectiveFrame__H_operator_form", "_EffectiveFrame__H_operator_form_corrections"),
@@ -1180,7 +1180,7 @@ class EffectiveFrame:
             If `return_form` is not one of the forms above.
         """
         if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the solver method first.")
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
 
         # Make a copy of U and replace U[0] with an identity operator.
         U = self.__Up.copy()
@@ -1230,7 +1230,7 @@ class EffectiveFrame:
             If `return_form` is not one of the forms above.
         """
         if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the solver method first.")
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
 
         self.__S = {0: Expression()}
         for order in range(1, self.__max_order + 1):
@@ -1244,7 +1244,7 @@ class EffectiveFrame:
 
             self.__S[order] = apply_commutation_relations(self.__S[order], self.commutation_relations).simplify()
             if extract_ns:
-                self.__S[order] = apply_substituitions(self.__S[order], self.__ns).simplify()
+                self.__S[order] = apply_substitutions(self.__S[order], self.__ns).simplify()
 
         return_form = self.__return_form if return_form is None else return_form
 
@@ -1323,7 +1323,7 @@ class EffectiveFrame:
                 H_rotated_order.append(I * hbar * np_sum(self.__Qs[order]))
 
             if extract_ns:
-                H_rotated[order] = apply_substituitions(
+                H_rotated[order] = apply_substitutions(
                     apply_commutation_relations(np_sum(H_rotated_order), self.commutation_relations), self.__ns
                 ).simplify()
             else:

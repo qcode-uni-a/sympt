@@ -22,7 +22,7 @@ Functions:
 5. `count_bosons`: Counts the net change of the boson number of each bosonic mode in a term.
 6. `count_bosonic_subspaces`: Gives each bosonic mode of a Hamiltonian an index.
 7. `domain_expansion`: Turns a term grouped by `group_by_order` into a `MulGroup`.
-8. `apply_substituitions`: Applies substitutions to the bosonic (infinite) part of an expression.
+8. `apply_substitutions`: Applies substitutions to the bosonic (infinite) part of an expression.
 9. `apply_commutation_relations`: Applies commutation relations to the bosonic (infinite) part of an expression.
 10. `extract_ns`: Rewrites bosonic operators so that number operators stand to the left.
 11. `separate_diagonal_off_diagonal`: Separates diagonal and off-diagonal terms in an expression.
@@ -69,6 +69,7 @@ from sympy.physics.quantum.boson import BosonOp
 
 # Local application/library imports
 from sympt.classes import Expression, MulGroup, RDOperator, RDSymbol, get_matrix, t
+from sympt.compat import warn_renamed
 
 
 def register_each(method, *types):
@@ -239,7 +240,7 @@ def get_order(factor: conjugate):
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError("Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugates of operators are not yet supported.")
     return get_order(factor)
 
 
@@ -456,7 +457,7 @@ def get_count_boson(factor: conjugate):
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError("Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugates of operators are not yet supported.")
     return get_count_boson(factor)
 
 
@@ -611,7 +612,7 @@ def domain_expansion(term: dict, structure={}, subspaces=None):
 """
 
 
-def apply_substituitions(expr: Expression, subs: dict):
+def apply_substitutions(expr: Expression, subs: dict):
     """
     Applies substitutions to the infinite (bosonic) part of each MulGroup of an expression.
 
@@ -679,11 +680,19 @@ def apply_substituitions(expr: Expression, subs: dict):
     return result
 
 
+def apply_substituitions(expr: Expression, subs: dict):
+    """
+    The old spelling of `apply_substitutions`, still accepted with a ``FutureWarning``.
+    """
+    warn_renamed("apply_substituitions", "apply_substitutions")
+    return apply_substitutions(expr, subs)
+
+
 def apply_commutation_relations(expr: Expression, commutation_relations: dict):
     """
     Applies commutation relations to the infinite (bosonic) part of a given expression.
 
-    The same as ``apply_substituitions`` with the commutation relations as substitutions.
+    The same as ``apply_substitutions`` with the commutation relations as substitutions.
 
     Parameters
     ----------
@@ -697,7 +706,7 @@ def apply_commutation_relations(expr: Expression, commutation_relations: dict):
     Expression
         A new expression after applying the commutation relations.
     """
-    return apply_substituitions(expr, commutation_relations)
+    return apply_substitutions(expr, commutation_relations)
 
 
 def extract_ns(expr: Expression, structure: dict):
@@ -706,7 +715,7 @@ def extract_ns(expr: Expression, structure: dict):
 
     For each bosonic mode with number operator N = Dagger(a) * a, the rule
     ``Dagger(a)**2 * a -> (N - 1) * Dagger(a)`` (from Dagger(a) N = (N - 1) Dagger(a)) is applied with
-    ``apply_substituitions``.
+    ``apply_substitutions``.
 
     Parameters
     ----------
@@ -731,7 +740,7 @@ def extract_ns(expr: Expression, structure: dict):
 
     ns_comm = dict(zip(Ads**2 * As, (Ns - 1) * Ads))
 
-    return apply_substituitions(expr, ns_comm), ns_comm
+    return apply_substitutions(expr, ns_comm), ns_comm
 
 
 """
@@ -1076,7 +1085,7 @@ def get_perturbative_expression(expr, structure, subspaces=None):
         term_negative = [Mul(*terms["other"]) for terms in expr_ordered_dict[min_order]]
         error_message = "The expression contains the terms ["
         error_message += ", ".join([f"{term}" for term in term_negative])
-        error_message += f"] which have a total negative order {min_order}. Something on your definition is maybe wrong. Otherwise, consider redefining the unperturbed Hamiltonian."
+        error_message += f"] which have a total negative order {min_order}. Something in your definition may be wrong. Otherwise, consider redefining the unperturbed Hamiltonian."
         raise ValueError(error_message)
 
     is_integer_order = orders.astype(int) - orders
@@ -1182,25 +1191,32 @@ def partitions(n):
 # contribute to a given order
 
 
-def T(order, lenght):
+def T(order, length=None, *, lenght=None):
     """
-    Generates the ordered tuples of ``lenght`` positive integers that sum to ``order``.
+    Generates the ordered tuples of ``length`` positive integers that sum to ``order``.
 
     Parameters
     ----------
     order : int
         The sum of each tuple.
-    lenght : int
+    length : int
         The number of integers in each tuple.
+    lenght : int, optional
+        The old spelling of ``length``, still accepted with a ``FutureWarning``.
 
     Returns
     -------
     list of tuple
         The tuples, for example ``[(1, 2), (2, 1)]`` for ``T(3, 2)``.
     """
+    if lenght is not None:
+        warn_renamed("T(..., lenght=...)", "T(..., length=...)")
+        length = lenght
+    if length is None:
+        raise TypeError("T() missing required argument: 'length'")
     orders = range(1, order + 1)
-    tupples = product(orders, repeat=lenght)
-    return [t for t in tupples if sum(t) == order]
+    tuples = product(orders, repeat=length)
+    return [t for t in tuples if sum(t) == order]
 
 
 def P(order):

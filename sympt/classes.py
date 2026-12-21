@@ -86,6 +86,8 @@ from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
 from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
+from sympt.compat import warn_renamed
+
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
 global_variables = ["hbar", "t"]
@@ -274,7 +276,7 @@ class Blocks:
             # More than one matching block means that the simplification routine (`simplify_blocks`) went wrong.
             if total_trues > 1:
                 raise ValueError(
-                    f"Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
+                    f"Multiple blocks: {self.expr[truth_array]} have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
                 )
 
             # Otherwise, take the only block that matches and apply its mask to the MulGroup.
@@ -314,7 +316,7 @@ class Blocks:
                 # If more than one block matches, raise an error because this is ambiguous.
                 elif total_trues > 1:
                     raise ValueError(
-                        f"Multiple blocks: {self.expr[truth_array]}  have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
+                        f"Multiple blocks: {self.expr[truth_array]} have the same deltas as the MulGroup. If you saw this message, please report it to the developers."
                     )
 
                 # Otherwise, take the only matching block and apply its mask to this MulGroup.
@@ -504,7 +506,7 @@ class Block:
         # Check if the block contains a fully diagonal component.
         if self.has_diagonal():
             raise ValueError(
-                "This block contain a fully diagonal component. It should be a Block with only off-diagonal elements."
+                "This block contains a fully diagonal component. It should be a Block with only off-diagonal elements."
             )
 
     def hermitian(self):
@@ -1296,7 +1298,7 @@ class RDBasis:
     basis_matrices : ndarray
         The array of matrix representations of the basis elements.
 
-    basis_ling_alg_norm : ndarray or int
+    basis_lin_alg_norm : ndarray or int
         The normalization factor of each basis element B, ``tr(B^dagger B)``, used to project onto the basis
         (`dim` if the basis has a single element).
 
@@ -1347,16 +1349,22 @@ class RDBasis:
         )
         self.basis_matrices = np_array([basis.matrix for basis in self.basis], dtype=object)
         if len(self.basis) == 1:
-            self.basis_ling_alg_norm = dim
+            self.basis_lin_alg_norm = dim
         else:
-            self.basis_ling_alg_norm = np_vectorize(
-                lambda op: nsimplify((op.matrix.T.conjugate() @ op.matrix).trace())
-            )(self.basis)
+            self.basis_lin_alg_norm = np_vectorize(lambda op: nsimplify((op.matrix.T.conjugate() @ op.matrix).trace()))(
+                self.basis
+            )
 
         self.__elements_projected = np_array(
             [[self._project(projector_matrices[i * self.dim + j]) for j in range(self.dim)] for i in range(self.dim)],
             dtype=object,
         )
+
+    @property
+    def basis_ling_alg_norm(self):
+        """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
+        warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
+        return self.basis_lin_alg_norm
 
     def get_projector_matrices(self):
         """
@@ -1441,8 +1449,8 @@ class RDBasis:
         basis_coeffs = np_vectorize(cancel)(
             np_trace([matrix.T.conjugate() @ to_be_projected for matrix in self.basis_matrices], axis1=1, axis2=2)
         )
-        # Normalize the coefficients using the `basis_ling_alg_norm`.
-        basis_coeffs /= self.basis_ling_alg_norm
+        # Normalize the coefficients using the `basis_lin_alg_norm`.
+        basis_coeffs /= self.basis_lin_alg_norm
 
         # If the first coefficient equals 1 and all other coefficients are zero, the matrix is the identity:
         # return 1, so that it doesn't show up as an operator in products.
@@ -1494,7 +1502,7 @@ class RDCompositeBasis:
     basis_matrices : ndarray
         The array of matrix representations for the composite basis elements.
 
-    basis_ling_alg_norm : ndarray or Integer
+    basis_lin_alg_norm : ndarray or Integer
         The normalization factor of each composite basis element B, ``tr(B^dagger B)`` (`dim` if there is a
         single element).
 
@@ -1543,10 +1551,10 @@ class RDCompositeBasis:
         self.basis_matrices = np_array(self.basis_matrices, dtype=object)
 
         if len(self.basis) == 1:
-            self.basis_ling_alg_norm = self.dim
+            self.basis_lin_alg_norm = self.dim
         else:
             # Compute the normalization factor based on the trace of the matrix representation of the basis elements.
-            self.basis_ling_alg_norm = np_array(
+            self.basis_lin_alg_norm = np_array(
                 [nsimplify((matrix.T.conjugate() @ matrix).trace()) for matrix in self.basis_matrices]
             )
 
@@ -1557,6 +1565,12 @@ class RDCompositeBasis:
                 mat[i, j] = 1
                 self.__elements_projected.append(self._project(mat))
         self.__elements_projected = np_array(self.__elements_projected, dtype=object).reshape(self.dim, self.dim)
+
+    @property
+    def basis_ling_alg_norm(self):
+        """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
+        warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
+        return self.basis_lin_alg_norm
 
     def _project(self, to_be_projected):
         """
@@ -1578,7 +1592,7 @@ class RDCompositeBasis:
         -----
         The projection is performed by computing the coefficients of the input matrix
         in terms of the composite basis elements, normalizing the coefficients using
-        the `basis_ling_alg_norm`.
+        the `basis_lin_alg_norm`.
         """
         # Compute the coefficients of the input matrix in terms of the composite basis elements.
         basis_coeffs = np_vectorize(cancel)(
@@ -1589,8 +1603,8 @@ class RDCompositeBasis:
             )
         )
 
-        # Normalize the coefficients using the `basis_ling_alg_norm`.
-        basis_coeffs /= self.basis_ling_alg_norm
+        # Normalize the coefficients using the `basis_lin_alg_norm`.
+        basis_coeffs /= self.basis_lin_alg_norm
 
         return basis_coeffs.dot(self.basis).expand()
 
