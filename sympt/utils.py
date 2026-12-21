@@ -270,7 +270,8 @@ def get_order(expr: Expr):
     """
     Determines the order of an expression not covered by the other versions, such as the base of a power.
 
-    A product has the sum of the orders of its factors; a sum has the order shared by all its terms.
+    A product has the sum of the orders of its factors; a sum has the order shared by all its terms; any other
+    function (log, tan, ...) has order 0 if it only depends on unperturbed parameters.
 
     Parameters
     ----------
@@ -280,13 +281,13 @@ def get_order(expr: Expr):
     Returns
     -------
     tuple
-        The order and the classification ``('other', None)``, for a product or a sum; None for any other expression.
+        The order and the classification ``('other', None)``.
 
     Raises
     ------
     ValueError
-        If the expression contains bosonic or finite operators (such as the base of 1/(a + x)), or if it is a sum
-        of terms with different orders.
+        If the expression contains bosonic or finite operators (such as the base of 1/(a + x)), if it is a sum
+        of terms with different orders, or if it is another function of perturbative parameters (such as log(g)).
     """
     ops = list(expr.atoms(BosonOp) | expr.atoms(RDOperator))
     if len(ops) > 0:
@@ -303,6 +304,14 @@ def get_order(expr: Expr):
             )
 
         return orders.pop(), ("other", None)
+    # any other function (log, tan, ...): order 0 if it only depends on unperturbed parameters; of a perturbative
+    # parameter it has no single order (log(g) is not a power of g)
+    if all(get_order(symbol)[0] == 0 for symbol in expr.free_symbols):
+        return 0, ("other", None)
+    raise ValueError(
+        f"The order of {expr} is not defined: it is a function of perturbative parameters. "
+        "Expand it in powers of them first (for example with sympy's series)."
+    )
 
 
 @multimethod
@@ -1124,20 +1133,21 @@ def extract_frequencies(term):
     -------
     Expr or int
         The coefficient of t in the argument of the term's time-dependent exponential, or 0 if the term does not
-        depend on t or has no exponential.
+        depend on t.
 
     Raises
     ------
     ValueError
-        If the term contains more than one time-dependent exponential.
+        If the term depends on t other than through one exponential (such as t * x), or contains more than one
+        time-dependent exponential.
     """
     if not term.has(t):
         return 0
     term = sp_factor_terms(term)
-    exponentials_atoms = term.atoms(exp)
+    exponentials_atoms = [exp_atom for exp_atom in term.atoms(exp) if exp_atom.has(t)]
     if len(exponentials_atoms) == 0:
-        return 0
-    exponentials_atoms = [exp_atom for exp_atom in exponentials_atoms if exp_atom.has(t)]
+        # t outside an exponential (such as t * x): not a periodic drive, and treating it as static would be wrong
+        raise ValueError(f"The time dependence of {term} is not of the form exp(I*omega*t): not supported.")
     if len(exponentials_atoms) > 1:
         raise ValueError(
             "The term contains more than one exponential. If you see this error, please report it to the developers."

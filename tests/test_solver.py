@@ -156,3 +156,10 @@ def test_dict_forms(two_level):
     assert list(as_matrices) == [1] and list(as_operators) == [1]
     assert sp.simplify(as_matrices[1] - H_matrix) == sp.zeros(2)
     assert sp.simplify(as_operators[1] - H_operator) == 0
+
+
+def test_hamiltonian_and_subspaces_of_different_size(two_level):
+    # the intended message, not an AttributeError from building it
+    Omega, g, Spin, sx, sz = two_level
+    with pytest.raises(ValueError, match="dimension of the finite subspaces 2 must be the same as the Hamiltonian's 3"):
+        EffectiveFrame(sp.diag(1, 2, 3), g * sp.ones(3, 3), subspaces=[Spin], verbose=False)

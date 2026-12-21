@@ -1,6 +1,7 @@
 import copy
 import pickle
 
+import pytest
 from numpy import all as np_all
 from numpy import array as np_array
 from sympy import I, Matrix, Rational, kronecker_product
@@ -119,3 +120,13 @@ def test_MulGroup():
     assert np_all(multiplication.inf == [ad * a, bd * b])
     assert np_all(multiplication.delta == [0, 0])
     assert np_all(multiplication.Ns == [ad * a, bd * b])
+
+
+def test_project_checks_the_shape():
+    # a 1x1 matrix used to broadcast silently (giving sigma_0 + sigma_1)
+    spin = RDBasis("sigma_shape", dim=2)
+    composite = RDCompositeBasis([spin, RDBasis("tau_shape", dim=2)])
+    for basis, dim in ((spin, 2), (composite, 4)):
+        with pytest.raises(ValueError, match="wrong shape"):
+            basis.project(Matrix([[1]]))
+        assert basis.project(Matrix.eye(dim)) != 0
