@@ -1,5 +1,5 @@
-# This workflow will install Python dependencies, run tests and lint with a single version of Python
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
+# Tests on every supported Python with the newest dependencies, and on the oldest Python
+# with the oldest versions pyproject.toml allows (so its lower bounds stay true).
 
 name: Tests
 
@@ -13,21 +13,30 @@ permissions:
   contents: read
 
 jobs:
-  build:
-
+  test:
+    name: Python ${{ matrix.python }}${{ matrix.resolution == 'lowest-direct' && ', oldest dependencies' || '' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: [ "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        resolution: [ "highest" ]
+        include:
+          - python: "3.11"
+            resolution: "lowest-direct"
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.10
-      uses: actions/setup-python@v3
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version: "3.10"
-    - name: Install dependencies
+        python-version: ${{ matrix.python }}
+        activate-environment: true
+    - name: Install
       run: |
-        python -m pip install --upgrade pip
-        pip install pytest
-        pip install .
+        # sympt's dependencies at the chosen end of their ranges, then the test tools
+        uv pip compile pyproject.toml --resolution ${{ matrix.resolution }} -o requirements.txt
+        uv pip install -r requirements.txt
+        uv pip install --no-deps .
+        uv pip install -c requirements.txt pytest
     - name: Test with pytest
-      run: |
-        pytest
+      run: pytest

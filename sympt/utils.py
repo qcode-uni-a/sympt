@@ -36,10 +36,7 @@ Functions:
 
 Dependencies:
 -------------
-ipython==8.28.0
-multimethod==1.12
-numpy==2.1.2
-sympy==1.13.3
+See `dependencies` in pyproject.toml.
 """
 
 
@@ -67,6 +64,23 @@ from sympy.simplify import nsimplify as sp_nsimplify, simplify as sp_simplify
 
 # Local application/library imports
 from .classes import MulGroup, RDSymbol, RDOperator, Expression, get_matrix, t
+
+
+def register_each(method, *types):
+    """
+    Registers one function on a multimethod for each of several types.
+
+    multimethod 2 turns a ``Union`` annotation into a class built on the types' common
+    base, and for sympy classes that base's metaclass clashes with it (TypeError:
+    metaclass conflict), so a function shared by several sympy types is registered
+    once per type instead. (Not ``method.register(tp)``: sympy classes have
+    ``__annotations__``, so register would take the class for the function.)
+    """
+    def decorate(func):
+        for tp in types:
+            method[(tp,)] = func
+        return func
+    return decorate
 
 '''
 ---------------------------------------------------------------------------------------------------------------------------------------
@@ -114,8 +128,8 @@ def get_order(factor: BosonOp):
         factor if factor.is_annihilation else factor * Dagger(factor)
     return 0, ('infinite', key)
 
-@multimethod
-def get_order(factor: Union[exp, cos, sin]):
+@register_each(get_order, exp, cos, sin)
+def _get_order_function(factor):
     """
     Determines the order of a sine expression.
 
@@ -136,8 +150,8 @@ def get_order(factor: Union[exp, cos, sin]):
         return order, ('other', None)
     return 0, ('other', None)
 
-@multimethod
-def get_order(factor: Union[int, float, complex, Integer, Float, ImaginaryUnit, One, Rational, Half, Pi]):
+@register_each(get_order, int, float, complex, Integer, Float, ImaginaryUnit, One, Rational, Half, Pi)
+def _get_order_number(factor):
     """
     Determines the order of basic numeric types.
 
@@ -246,38 +260,6 @@ def get_order(expr: Expr):
 
 
 @multimethod
-def group_by_order(expr: Union[Matrix, ImmutableDenseMatrix]):
-    """
-    Groups terms in a matrix by their order, separating finite and infinite terms.
-
-    Parameters
-    ----------
-    expr : Matrix
-        The matrix to group.
-
-    Returns
-    -------
-    dict
-        A dictionary mapping orders to terms in the matrix.
-
-        {order: [{'other': [other_factors], 'finite': [finite_operators], 'infinite': {infinite_operators}}, ...]}
-    """
-    if isinstance(expr, ImmutableDenseMatrix):
-        expr = Matrix(expr)
-
-    result = {}
-    expr_non_zeros = np_nonzero(expr)
-    for i, j in zip(*expr_non_zeros):
-        projector = Matrix.zeros(expr.rows, expr.cols)
-        projector[i, j] = 1
-        terms = group_by_order(expr[i, j])
-        for order, term in terms.items():
-            for factor in term:
-                factor['other'].append(projector)
-            result[order] = result.get(order, []) + term
-    return result
-
-@multimethod
 def group_by_order(expr:Expr):
     """
     Groups terms in an expression by their order, separating finite and infinite terms.
@@ -318,6 +300,38 @@ def group_by_order(expr:Expr):
         result[order] = result.get(order, []) + [result_dict]
     return result
 
+# ImmutableDenseMatrix is also an Expr: registered by its own class, it comes before the Expr version
+@register_each(group_by_order, Matrix, ImmutableDenseMatrix)
+def _group_by_order_matrix(expr):
+    """
+    Groups terms in a matrix by their order, separating finite and infinite terms.
+
+    Parameters
+    ----------
+    expr : Matrix
+        The matrix to group.
+
+    Returns
+    -------
+    dict
+        A dictionary mapping orders to terms in the matrix.
+
+        {order: [{'other': [other_factors], 'finite': [finite_operators], 'infinite': {infinite_operators}}, ...]}
+    """
+    if isinstance(expr, ImmutableDenseMatrix):
+        expr = Matrix(expr)
+
+    result = {}
+    expr_non_zeros = np_nonzero(expr)
+    for i, j in zip(*expr_non_zeros):
+        projector = Matrix.zeros(expr.rows, expr.cols)
+        projector[i, j] = 1
+        terms = group_by_order(expr[i, j])
+        for order, term in terms.items():
+            for factor in term:
+                factor['other'].append(projector)
+            result[order] = result.get(order, []) + term
+    return result
 
 '''
 ---------------------------------------------------------------------------------------------------------------------------------------
@@ -383,8 +397,8 @@ def get_count_boson(factor: conjugate):
         raise ValueError(f"Conjugate of operators are not yet supported.")
     return get_count_boson(factor)
 
-@multimethod
-def get_count_boson(factor: Union[RDSymbol, int, float, complex, Integer, Float, ImaginaryUnit, One, Half, Rational, Pi, exp]):
+@register_each(get_count_boson, RDSymbol, int, float, complex, Integer, Float, ImaginaryUnit, One, Half, Rational, Pi, exp)
+def _get_count_boson_trivial(factor):
     """
     Returns zero boson count for a trivial factor.
 
