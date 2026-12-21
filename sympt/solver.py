@@ -47,6 +47,7 @@ To Do:
 """
 
 # Standard library imports
+import re
 from copy import copy
 
 # Third-party imports
@@ -90,6 +91,32 @@ from sympt.utils import (
 )
 
 logger = setup_logger(__name__)
+
+# The attributes holding results converted from a solve: H, U and S (and their corrections) in each form. A new
+# solve removes them all; S's are also kept apart by `extract_ns`.
+CONVERTED_RESULT = re.compile(r"^(_EffectiveFrame__[HUS]_(operator|matrix|dict)_form\w*|[HUS]|[HUS]_corrections)$")
+
+
+def raise_degenerate(i, j, Delta):
+    """
+    Raises the error for a coupling that cannot be eliminated because its energy denominator is zero.
+
+    Parameters
+    ----------
+    i, j : int
+        The row and column of the coupling.
+    Delta : ndarray
+        The boson shift of the coupling.
+
+    Raises
+    ------
+    ValueError
+        Always.
+    """
+    raise ValueError(
+        f"It is impossible to decouple the state with index {int(i)} from the state with index {int(j)} "
+        f"(Delta {Delta}) because they are degenerate (see H0)."
+    )
 
 
 def get_Eta(W_delta, P_, correct_denominator=False):
@@ -136,9 +163,14 @@ def get_Eta(W_delta, P_, correct_denominator=False):
         D = W_delta(tuple(Delta))
 
         if not correct_denominator:
-            if not np_any(D[P_mat_non_zeros]):
-                raise ValueError("The energy denominator is zero for the given matrix elements.")
+            # every element to eliminate needs a nonzero energy denominator: dividing it by 1 instead would give a
+            # wrong result without any warning
+            for i, j in zip(*P_mat_non_zeros):
+                if D[i, j] == 0:
+                    raise_degenerate(i, j, Delta)
 
+            # a copy: W_delta's arrays are cached, and the 1s only go where nothing is eliminated
+            D = D.copy()
             D[D == 0] = 1
             Eta = Eta + MulGroup(sp_elementwise(sp_Matrix(1 / D), P_mat), mul_group.inf, mul_group.delta, mul_group.Ns)
             continue
@@ -151,6 +183,8 @@ def get_Eta(W_delta, P_, correct_denominator=False):
             corrected_eta = 0
             for term in P_mat[i, j].expand().as_ordered_terms():
                 if not term.has(t):
+                    if D[i, j] == 0:
+                        raise_degenerate(i, j, Delta)
                     corrected_eta += term / D[i, j]
                     continue
 
@@ -159,9 +193,7 @@ def get_Eta(W_delta, P_, correct_denominator=False):
                 ).cancel()  # We assume that the argument for the exponential is in the form of exp(i/hbar Energy t)
                 denominator = D[i, j] + freq_term
                 if denominator == 0:
-                    raise ValueError(
-                        f"It is impossible to decouple the state with index {int(i)} (Delta {Delta}) from state with index {int(j)} (Delta {Delta}) because they are degenerate (see H0)"
-                    )
+                    raise_degenerate(i, j, Delta)
                 corrected_eta += term / denominator
             Eta_mat[i, j] = corrected_eta
 
@@ -884,14 +916,10 @@ class EffectiveFrame:
         self.__max_order = max_order
         self.__has_mask = mask is not None
 
-        if hasattr(self, "_EffectiveFrame__H_operator_form"):
-            del self.__H_operator_form
-        if hasattr(self, "_EffectiveFrame__H_matrix_form"):
-            del self.__H_matrix_form
-        if hasattr(self, "_EffectiveFrame__H_dict_form"):
-            del self.__H_dict_form
-        if hasattr(self, "H"):
-            del self.H
+        # results converted from an earlier solve (H, U and S, in every form) no longer apply
+        for name in list(vars(self)):
+            if CONVERTED_RESULT.match(name):
+                delattr(self, name)
 
         logger.info(
             "The Hamiltonian has been solved successfully. Please use the get_H method to get the result in the desired form."
@@ -1096,7 +1124,8 @@ class EffectiveFrame:
             result_dict = {}
             for subdict in corrections.values():
                 for key, value in subdict.items():
-                    result_dict[key] = result_dict.get(key, 0) + value
+                    # not result_dict.get(key, 0) + value: 0 + Matrix fails for 'dict_matrix'
+                    result_dict[key] = result_dict[key] + value if key in result_dict else value
             getattr(self, corr_cache_attr)[extra] = corrections
             getattr(self, cache_attr)[extra] = result_dict
             setattr(self, corrections_attr, corrections)
@@ -1248,10 +1277,12 @@ class EffectiveFrame:
 
         return_form = self.__return_form if return_form is None else return_form
 
+        # S with and without extract_ns are different results: each has its own cached forms
+        ns = "_ns" if extract_ns else ""
         cache_attrs = {
-            "operator": ("_EffectiveFrame__S_operator_form", "_EffectiveFrame__S_operator_form_corrections"),
-            "matrix": ("_EffectiveFrame__S_matrix_form", "_EffectiveFrame__S_matrix_form_corrections"),
-            "dict": ("_EffectiveFrame__S_dict_form", "_EffectiveFrame__S_dict_form_corrections"),
+            "operator": (f"_EffectiveFrame__S_operator_form{ns}", f"_EffectiveFrame__S_operator_form{ns}_corrections"),
+            "matrix": (f"_EffectiveFrame__S_matrix_form{ns}", f"_EffectiveFrame__S_matrix_form{ns}_corrections"),
+            "dict": (f"_EffectiveFrame__S_dict_form{ns}", f"_EffectiveFrame__S_dict_form{ns}_corrections"),
         }
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(self.__S, return_form, cache_attrs, "S", "S_corrections")

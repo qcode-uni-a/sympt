@@ -99,3 +99,60 @@ def test_rabi_ace_mask_matches_schrieffer_wolff(rabi):
     frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a))
     expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
+
+
+def test_solving_again_replaces_every_result(two_level):
+    # get_U and get_S used to return the results of the previous solve (only H's were cleared)
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    frame.solve(max_order=4, method="SW")
+    for get in (frame.get_H, frame.get_U, frame.get_S):
+        get(return_form="matrix")
+    frame.get_H(return_form="dict")
+    frame.solve(max_order=2, method="SW")
+
+    fresh = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    fresh.solve(max_order=2, method="SW")
+    for name in ("get_H", "get_U", "get_S"):
+        again, expected = getattr(frame, name)(return_form="matrix"), getattr(fresh, name)(return_form="matrix")
+        assert sp.simplify(again - expected) == sp.zeros(2), name
+    assert set(frame.H_corrections) == {0, 2}
+    assert frame.get_H(return_form="dict") == fresh.get_H(return_form="dict")
+
+
+def test_get_S_with_and_without_extract_ns(rabi):
+    # at third order extract_ns rewrites S; each variant must give its own result, not the other's cached one
+    frame, omega, Omega, g, a, ad, sx, sz = rabi
+    frame.solve(max_order=3, method="SW")
+    plain = frame.get_S(return_form="operator")
+    with_ns = frame.get_S(return_form="operator", extract_ns=True)
+    assert sp.expand(plain - with_ns) != 0
+    assert sp.expand(frame.get_S(return_form="operator") - plain) == 0
+
+
+def test_degenerate_coupling_raises():
+    # levels 0 and 1 have the same energy: their coupling has a zero energy denominator and cannot be eliminated.
+    # It used to be divided by 1 instead (a wrong result without any warning) when other couplings could be.
+    E = RDSymbol("E", order=0, positive=True, real=True)
+    g = RDSymbol("g", order=1, positive=True, real=True)
+    V = g * sp.Matrix([[0, 1, 1], [1, 0, 0], [1, 0, 0]])
+    frame = EffectiveFrame(sp.diag(0, 0, E), V, verbose=False)
+    with pytest.raises(ValueError, match="index 0 from the state with index 1.*degenerate"):
+        frame.solve(max_order=2, method="SW")
+    # the same couplings without the degeneracy are fine
+    Omega = RDSymbol("Omega", order=0, positive=True, real=True)
+    frame = EffectiveFrame(sp.diag(0, Omega, E), V, verbose=False)
+    frame.solve(max_order=2, method="SW")
+    assert sp.simplify(frame.get_H(return_form="matrix")[0, 0] - (-(g**2) / Omega - g**2 / E)) == 0
+
+
+def test_dict_forms(two_level):
+    # 'dict_matrix' used to fail (0 + Matrix), and the Hermitian conjugate's terms got a key of their own, Dagger(1)
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    frame.solve(max_order=2, method="SW")
+    H_matrix, H_operator = frame.get_H(return_form="matrix"), frame.get_H(return_form="operator")
+    as_matrices, as_operators = frame.get_H(return_form="dict_matrix"), frame.get_H(return_form="dict_operator")
+    assert list(as_matrices) == [1] and list(as_operators) == [1]
+    assert sp.simplify(as_matrices[1] - H_matrix) == sp.zeros(2)
+    assert sp.simplify(as_operators[1] - H_operator) == 0
