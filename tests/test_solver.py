@@ -165,3 +165,10 @@ def test_ace_with_a_mask_built_from_a_matrix(rabi):
     frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a, subspaces=[spin]))
     expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
+
+
+def test_hamiltonian_and_subspaces_of_different_size(two_level):
+    # the intended message, not an AttributeError from building it
+    Omega, g, Spin, sx, sz = two_level
+    with pytest.raises(ValueError, match="dimension of the finite subspaces 2 must be the same as the Hamiltonian's 3"):
+        EffectiveFrame(sp.diag(1, 2, 3), g * sp.ones(3, 3), subspaces=[Spin], verbose=False)

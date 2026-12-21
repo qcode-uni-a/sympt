@@ -148,3 +148,13 @@ def test_mulgroup_times_expression():
     product = one * Expression(np_array([two, two], dtype=object))
     assert isinstance(product, Expression)
     assert [term.fn for term in product.expr] == [Matrix([[2 * x]])] * 2
+
+
+def test_project_checks_the_shape():
+    # a 1x1 matrix used to broadcast silently (giving sigma_0 + sigma_1)
+    spin = RDBasis("sigma_shape", dim=2)
+    composite = RDCompositeBasis([spin, RDBasis("tau_shape", dim=2)])
+    for basis, dim in ((spin, 2), (composite, 4)):
+        with pytest.raises(ValueError, match="wrong shape"):
+            basis.project(Matrix([[1]]))
+        assert basis.project(Matrix.eye(dim)) != 0

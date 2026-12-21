@@ -3,8 +3,8 @@
 import pytest
 import sympy as sp
 
-from sympt import BosonOp, Dagger, RDSymbol
-from sympt.utils import get_count_boson, get_order, group_by_operators, group_by_order
+from sympt import BosonOp, Dagger, RDSymbol, t
+from sympt.utils import extract_frequencies, get_count_boson, get_order, group_by_operators, group_by_order
 
 
 @pytest.fixture
@@ -101,3 +101,26 @@ def test_group_by_operators_refuses_functions_of_ladder_operators(modes):
     a, ad, b, bd, x = modes
     with pytest.raises(ValueError, match="not a function of number operators"):
         group_by_operators(ad * (a + x) ** -1 * a)
+
+
+def test_order_of_other_functions(symbols):
+    # log(g) has no single order: a clear error, not None (which failed later in an unrelated place)
+    x0, g, a = symbols
+    with pytest.raises(ValueError, match="order of log\\(g\\) is not defined"):
+        get_order(sp.log(g))
+    with pytest.raises(ValueError, match="not defined"):
+        group_by_order(g * sp.log(g))
+    # a function of unperturbed parameters is order 0
+    assert get_order(sp.log(x0)) == (0, ("other", None))
+    assert sorted(group_by_order(g * sp.log(x0))) == [1]
+
+
+def test_extract_frequencies():
+    x = RDSymbol("x_freq", order=0, real=True)
+    w = RDSymbol("w_freq", order=0, positive=True)
+    assert extract_frequencies(x) == 0
+    assert extract_frequencies(x * sp.exp(sp.I * w * t)) == sp.I * w
+    # t outside an exponential is not a periodic drive: an error, not 0 (static) or an IndexError
+    for term in (t * x, t * sp.exp(x)):
+        with pytest.raises(ValueError, match="not of the form exp"):
+            extract_frequencies(term)
