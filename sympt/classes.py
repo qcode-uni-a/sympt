@@ -204,20 +204,24 @@ class Blocks:
         Returns
         -------
         Blocks
-            The resulting collection of blocks after addition.
+            The resulting collection of blocks after addition, with the subspaces of both.
 
         Raises
         ------
         ValueError
-            If `other` is not a `Block`, `Blocks` or 0.
+            If `other` is not a `Block`, `Blocks` or 0, or has different subspaces.
         """
         if other == 0:
             return self
+        if not isinstance(other, (Block, Blocks)):
+            raise ValueError(f"Invalid type {type(other)} for addition. Must be Block or Blocks.")
+        # the sum keeps the subspaces, so that the solver can still check them against the Hamiltonian's
+        if self.subspaces is not None and other.subspaces is not None and self.subspaces != other.subspaces:
+            raise ValueError("Subspaces are different")
+        subspaces = self.subspaces if self.subspaces is not None else other.subspaces
         if isinstance(other, Block):
-            return Blocks(np_append(self.expr, other))
-        if isinstance(other, Blocks):
-            return Blocks(np_concatenate([self.expr, other.expr]))
-        raise ValueError(f"Invalid type {type(other)} for addition. Must be Block or Blocks.")
+            return Blocks(np_append(self.expr, other), subspaces=subspaces)
+        return Blocks(np_concatenate([self.expr, other.expr]), subspaces=subspaces)
 
     def add_structure(self, structure):
         """
@@ -413,7 +417,9 @@ class Block:
             or contains bosonic operators; if the matrix has elements other than 0 and 1; if `inf` is a sum or
             has factors without bosonic operators; if the block has an element that is diagonal in both parts.
         """
-        self.subspaces = subspaces
+        # stored as names, whether given as RDBasis objects or names: the solver compares them with its subspaces'
+        # names (a matrix-built block used to keep the objects, so the comparison always failed)
+        self.subspaces = None if subspaces is None else [getattr(subspace, "name", subspace) for subspace in subspaces]
 
         if fin is None and inf is None:
             raise ValueError("fin and inf cannot be both None")
@@ -430,8 +436,6 @@ class Block:
         if isinstance(fin, Expr) or isinstance(fin, RDOperator):
             if subspaces is None:
                 raise ValueError("subspaces must be provided when fin is an Expr")
-
-            self.subspaces = [subspace.name for subspace in subspaces]
 
             terms = fin.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
             expanded_terms = []
@@ -1049,8 +1053,8 @@ class MulGroup(Expr):
                 mul_fn = self.fn * other.fn
             return MulGroup(mul_fn, mul_inf, self.delta + other.delta, self.Ns)
         if isinstance(other, Expression):
-            # Other is a numpy array of MulGroups -> Expression
-            return Expression(self * other.expr)
+            # term by term: `self * other.expr` would take the whole array for a scalar factor
+            return Expression(np_array([self * term for term in other.expr], dtype=object))
         return MulGroup(self.fn * other, self.inf, self.delta, self.Ns)
 
     def __rmul__(self, other):

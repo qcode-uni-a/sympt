@@ -7,7 +7,7 @@ from numpy import array as np_array
 from sympy import I, Matrix, Rational, kronecker_product
 from sympy import zeros as sp_zeros
 
-from sympt import BosonOp, Dagger, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
+from sympt import Block, BosonOp, Dagger, Expression, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
 
 
 def test_RDSymbol():
@@ -120,6 +120,34 @@ def test_MulGroup():
     assert np_all(multiplication.inf == [ad * a, bd * b])
     assert np_all(multiplication.delta == [0, 0])
     assert np_all(multiplication.Ns == [ad * a, bd * b])
+
+
+def test_block_sums_keep_their_subspaces():
+    spin = RDBasis("sigma_mask", dim=2)
+    s0, sx, sy, sz = spin.basis
+    a = BosonOp("a_mask")
+    b1 = Block(fin=sx, inf=a, subspaces=[spin])
+    b2 = Block(fin=sx, inf=a**2, subspaces=[spin])
+    b3 = Block(fin=sy, inf=a, subspaces=[spin])
+    # stored as names, also for a block built from a matrix (it used to keep the RDBasis objects)
+    assert Block(fin=sx.matrix, inf=a, subspaces=[spin]).subspaces == ["sigma_mask"]
+    # a third block used to lose them
+    assert (b1 + b2 + b3).subspaces == ["sigma_mask"]
+    assert (b1 + (b2 + b3)).subspaces == ["sigma_mask"]
+    tau = RDBasis("tau_mask", dim=2)
+    other = Block(fin=tau.basis[1], inf=a, subspaces=[tau])
+    with pytest.raises(ValueError, match="Subspaces are different"):
+        (b1 + b2) + other
+
+
+def test_mulgroup_times_expression():
+    # term by term; it used to raise a TypeError
+    x = RDSymbol("x_mul", order=0, real=True)
+    one = MulGroup(Matrix([[x]]), np_array([1]), np_array([0]), np_array([1]))
+    two = MulGroup(Matrix([[2]]), np_array([1]), np_array([0]), np_array([1]))
+    product = one * Expression(np_array([two, two], dtype=object))
+    assert isinstance(product, Expression)
+    assert [term.fn for term in product.expr] == [Matrix([[2 * x]])] * 2
 
 
 def test_project_checks_the_shape():
