@@ -532,7 +532,9 @@ def count_bosonic_subspaces(H):
     """
     count = 0
     structure = {}
-    for a in H.atoms(BosonOp):
+    # sorted by name: a set's order changes from run to run (hash randomization), and with it the order of the modes
+    # and of every result built on them
+    for a in sorted(H.atoms(BosonOp), key=lambda op: (str(op.name), not op.is_annihilation)):
         # a and its creation operator share the key: the number operator of their mode
         key = Dagger(a) * a if a.is_annihilation else a * Dagger(a)
         if key in structure:  # If the key is already in the structure, continue
