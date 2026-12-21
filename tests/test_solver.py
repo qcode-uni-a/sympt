@@ -156,3 +156,12 @@ def test_dict_forms(two_level):
     assert list(as_matrices) == [1] and list(as_operators) == [1]
     assert sp.simplify(as_matrices[1] - H_matrix) == sp.zeros(2)
     assert sp.simplify(as_operators[1] - H_operator) == 0
+
+
+def test_ace_with_a_mask_built_from_a_matrix(rabi):
+    # the mask's subspaces used to be stored as RDBasis objects, so the solver's check always failed
+    frame, omega, Omega, g, a, ad, sx, sz = rabi
+    spin = frame.subspaces[0]
+    frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a, subspaces=[spin]))
+    expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
+    assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
