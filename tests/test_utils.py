@@ -1,10 +1,10 @@
-"""The type dispatch in utils.py (multimethod): every registered type reaches its function."""
+"""utils.py: the type dispatch (multimethod), every registered type reaching its function, and grouping by operators."""
 
 import pytest
 import sympy as sp
 
 from sympt import BosonOp, Dagger, RDSymbol
-from sympt.utils import get_count_boson, get_order, group_by_order
+from sympt.utils import get_count_boson, get_order, group_by_operators, group_by_order
 
 
 @pytest.fixture
@@ -63,3 +63,41 @@ def test_group_by_order_matrix(symbols, matrix_type):
     grouped = group_by_order(matrix_type([[x0, g], [0, g**2]]))
     assert sorted(grouped) == [0, 1, 2]
     assert grouped[1][0]["other"][-1] == sp.Matrix([[0, 1], [0, 0]])
+
+
+@pytest.fixture
+def modes():
+    a, b = BosonOp("a"), BosonOp("b")
+    x = sp.Symbol("x", positive=True)
+    return a, Dagger(a), b, Dagger(b), x
+
+
+def test_group_by_operators_moves_functions_of_number_operators_left(modes):
+    # issue #12: a^dagger f(N) a = f(N - 1) a^dagger a, not f(N) a^dagger a
+    a, ad, b, bd, x = modes
+    N = ad * a
+    assert group_by_operators(ad * (N + x) ** -1 * a) == {ad * a: (N + x - 1) ** -1}
+    # a f(N) = f(N + 1) a
+    assert group_by_operators(a * (N + x) ** -1 * ad) == {a * ad: (N + x + 1) ** -1}
+    # a a^dagger in the function is N + 1
+    assert group_by_operators(ad * (a * ad + x) ** -1 * a) == {ad * a: (N + x) ** -1}
+
+
+def test_group_by_operators_shifts_only_the_modes_passed(modes):
+    a, ad, b, bd, x = modes
+    Na, Nb = ad * a, bd * b
+    grouped = group_by_operators(ad**2 * (Na + Nb + x) ** -1 * b)
+    assert grouped == {ad**2 * b: (Na - 2 + Nb + x) ** -1}
+
+
+def test_group_by_operators_keeps_functions_already_on_the_left(modes):
+    # sympt's own results have their energy denominators on the left: unchanged
+    a, ad, b, bd, x = modes
+    N = ad * a
+    assert group_by_operators((N + x) ** -1 * ad * a + 2 * ad * a) == {ad * a: (N + x) ** -1 + 2}
+
+
+def test_group_by_operators_refuses_functions_of_ladder_operators(modes):
+    a, ad, b, bd, x = modes
+    with pytest.raises(ValueError, match="not a function of number operators"):
+        group_by_operators(ad * (a + x) ** -1 * a)
