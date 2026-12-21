@@ -1,6 +1,98 @@
 # sympt/__init__.py
-from .classes import *
-from .utils import *
-from .solver import *
+"""SymPT: symbolic perturbation theory for quantum systems.
+
+The public API: sympt's classes, functions and symbols, and the sympy bosonic operators
+(``BosonOp``, ``Dagger``) every Hamiltonian with bosons is written with.
+"""
+from sympy.physics.quantum import Dagger
+from sympy.physics.quantum.boson import BosonOp
+
+from sympt.classes import (
+    Block,
+    Blocks,
+    Expression,
+    MulGroup,
+    RDBasis,
+    RDCompositeBasis,
+    RDOperator,
+    RDSymbol,
+    get_matrix,
+    hbar,
+    t,
+)
+from sympt.solver import (
+    EffectiveFrame,
+    get_Eta,
+    get_P_generator,
+    get_w_delta,
+    get_W_generator,
+    w_uv_delta,
+)
+from sympt.utils import (
+    P,
+    T,
+    apply_commutation_relations,
+    apply_substituitions,
+    commutator,
+    count_bosonic_subspaces,
+    count_bosons,
+    create_nest_commute,
+    display_dict,
+    domain_expansion,
+    extract_frequencies,
+    extract_ns,
+    get_block_mask,
+    get_count_boson,
+    get_order,
+    get_perturbative_expression,
+    group_by_operators,
+    group_by_order,
+    memoized,
+    partitions,
+    separate_diagonal_off_diagonal,
+)
 
 __version__ = "1.2.1"
+
+__all__ = [
+    "BosonOp",
+    "Dagger",
+    "Block",
+    "Blocks",
+    "Expression",
+    "MulGroup",
+    "RDBasis",
+    "RDCompositeBasis",
+    "RDOperator",
+    "RDSymbol",
+    "get_matrix",
+    "hbar",
+    "t",
+    "EffectiveFrame",
+    "get_Eta",
+    "get_P_generator",
+    "get_W_generator",
+    "get_w_delta",
+    "w_uv_delta",
+    "P",
+    "T",
+    "apply_commutation_relations",
+    "apply_substituitions",
+    "commutator",
+    "count_bosonic_subspaces",
+    "count_bosons",
+    "create_nest_commute",
+    "display_dict",
+    "domain_expansion",
+    "extract_frequencies",
+    "extract_ns",
+    "get_block_mask",
+    "get_count_boson",
+    "get_order",
+    "get_perturbative_expression",
+    "group_by_operators",
+    "group_by_order",
+    "memoized",
+    "partitions",
+    "separate_diagonal_off_diagonal",
+]

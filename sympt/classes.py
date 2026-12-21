@@ -31,42 +31,60 @@ Dependencies:
 See `dependencies` in pyproject.toml.
 """
 
-global_variables = ['hbar', 't']
-
+# Importing additional utility from itertools
+from itertools import product
 from typing import Union
+
+from numpy import all as np_all
+from numpy import any as np_any
+from numpy import append as np_append
+
+# Importing necessary modules from NumPy
+from numpy import array as np_array
+from numpy import concatenate as np_concatenate
+from numpy import empty as np_empty
+from numpy import isin as np_isin
+from numpy import logical_not as np_logical_not
+from numpy import ndarray as np_ndarray
+from numpy import sum as np_sum
+from numpy import trace as np_trace
+from numpy import vectorize as np_vectorize
+from numpy import zeros as np_zeros
+from sympy import (
+    Add,
+    Expr,
+    I,
+    Matrix,
+    Mul,
+    MutableDenseMatrix,
+    Pow,
+    Rational,
+    Symbol,
+    cancel,
+    eye,
+    kronecker_product,
+    nsimplify,
+    sqrt,
+    sympify,
+)
+from sympy import Function as sp_Function
+from sympy import cos as sp_cos
+from sympy import diag as sp_diag
+from sympy import diff as sp_diff
+from sympy import exp as sp_exp
+from sympy import latex as sp_latex
+from sympy import simplify as sp_simplify
+from sympy import sin as sp_sin
+from sympy import sqrt as sp_sqrt
+from sympy import zeros as sp_zeros
 
 # Importing necessary modules from SymPy
 from sympy.core.singleton import S
-from sympy.physics.quantum import Operator, Dagger
-from sympy.physics.quantum.boson import BosonOp
-from sympy import (
-    Add, Pow, Expr, Matrix, Mul, Symbol, sqrt as sp_sqrt,
-    kronecker_product, sympify, cancel,
-    MutableDenseMatrix, eye, I, sqrt,
-    Rational, nsimplify, zeros as sp_zeros,
-    latex as sp_latex, simplify as sp_simplify,
-    diff as sp_diff, Function as sp_Function, diag as sp_diag,
-    cos as sp_cos, sin as sp_sin, exp as sp_exp
-)
-
 from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
+from sympy.physics.quantum import Dagger, Operator
+from sympy.physics.quantum.boson import BosonOp
 
-# Importing necessary modules from NumPy
-from numpy import (
-    array as np_array, append as np_append,
-    ndarray as np_ndarray, trace as np_trace,
-    vectorize as np_vectorize, any as np_any,
-    all as np_all, empty as np_empty,
-    concatenate as np_concatenate,
-    isin as np_isin,
-    sum as np_sum,
-    zeros as np_zeros,
-    prod as np_prod,
-    logical_not as np_logical_not
-)
-
-# Importing additional utility from itertools
-from itertools import product
+global_variables = ['hbar', 't']
 
 class Blocks:
     """
@@ -1194,7 +1212,7 @@ class RDBasis:
         if len(self.basis) == 1:
             self.basis_ling_alg_norm = dim
         else:
-            self.basis_ling_alg_norm = np_vectorize(lambda O: nsimplify((O.matrix.T.conjugate() @ O.matrix).trace()))(self.basis)
+            self.basis_ling_alg_norm = np_vectorize(lambda op: nsimplify((op.matrix.T.conjugate() @ op.matrix).trace()))(self.basis)
         
         self.__elements_projected = np_array([[self._project(projector_matrices[i * self.dim + j]) for j in range(self.dim)] for i in range(self.dim)], dtype=object)
         

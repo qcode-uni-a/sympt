@@ -1,5 +1,7 @@
 import logging
+
 from colorama import Fore, Style
+
 
 # Define a custom logging formatter for colored output
 class ColoredFormatter(logging.Formatter):

@@ -116,8 +116,8 @@ display(H_eff)
 #### Example 2: Arbitrary Coupling Elimination (ACE)
 
 ```python
-from sympt import *
 from sympy import Rational
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
 
 # Define symbols
 omega = RDSymbol('omega', order=0, real=True)
@@ -209,6 +209,16 @@ pip install -e . --group test        # or: uv pip install -e . --group test
 pytest
 pip install --group examples         # the example notebooks (F1 and F2 need LaTeX for their plots)
 pytest --nbmake examples
+```
+
+Code style is checked before every commit by [pre-commit](https://pre-commit.com) (ruff for
+lint and format, with explicit absolute imports only: `from sympt.classes import RDSymbol`,
+never `from .classes import ...` or `import *`). Set it up once:
+
+```bash
+pip install pre-commit               # or: uv tool install pre-commit
+pre-commit install
+pre-commit run --all-files           # what CI checks
 ```
 
 ---

@@ -3,7 +3,7 @@ eigenvalues and rotation) and the quantum Rabi model in the dispersive regime.""
 import pytest
 import sympy as sp
 
-from sympt import *
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
 
 
 def truncate(M, g, order):

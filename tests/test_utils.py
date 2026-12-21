@@ -2,7 +2,7 @@
 import pytest
 import sympy as sp
 
-from sympt import *
+from sympt import BosonOp, Dagger, RDSymbol
 from sympt.utils import get_count_boson, get_order, group_by_order
 
 

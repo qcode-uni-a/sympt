@@ -41,29 +41,31 @@ See `dependencies` in pyproject.toml.
 
 
 # Standard library imports
-from itertools import product, permutations
+from itertools import product
 from typing import Union
 
 # Third-party imports
-from IPython.display import display, Math
+from IPython.display import Math, display
 from multimethod import multimethod
-from numpy import (any as np_any, all as np_all, array as np_array,
-                   ndarray as np_ndarray, logical_not as np_logical_not,
-                   ones as np_ones, vectorize as np_vectorize,
-                   zeros as np_zeros, nonzero as np_nonzero,
-                   prod as np_prod, block as np_block)
-from sympy import (Expr, Mul, Add, Pow, Symbol, Matrix, ImmutableDenseMatrix, exp, latex, diag as sp_diag,
-                   cos, sin, factor_terms as sp_factor_terms, conjugate, 
-                   factorial as sp_factorial, Rational as sp_Rational, binomial as sp_binomial,
-                   Mul as sp_Mul)
-from sympy.core.numbers import (
-    Float, Half, ImaginaryUnit, Integer, One, Rational, Pi)
+from numpy import all as np_all
+from numpy import any as np_any
+from numpy import array as np_array
+from numpy import block as np_block
+from numpy import logical_not as np_logical_not
+from numpy import ndarray as np_ndarray
+from numpy import nonzero as np_nonzero
+from numpy import ones as np_ones
+from numpy import vectorize as np_vectorize
+from numpy import zeros as np_zeros
+from sympy import Add, Expr, ImmutableDenseMatrix, Matrix, Mul, Pow, Symbol, conjugate, cos, exp, latex, sin
+from sympy import diag as sp_diag
+from sympy import factor_terms as sp_factor_terms
+from sympy.core.numbers import Float, Half, ImaginaryUnit, Integer, One, Pi, Rational
 from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
-from sympy.simplify import nsimplify as sp_nsimplify, simplify as sp_simplify
 
 # Local application/library imports
-from .classes import MulGroup, RDSymbol, RDOperator, Expression, get_matrix, t
+from sympt.classes import Expression, MulGroup, RDOperator, RDSymbol, get_matrix, t
 
 
 def register_each(method, *types):
@@ -145,7 +147,7 @@ def _get_order_function(factor):
     """
     order, (o_type, o_key) = get_order(factor.args[0]) # Taylor expansion of sin(x) = x - x^3/3! + x^5/5! - ...
     if o_type != 'other':
-        raise ValueError(f"Functions of operators are not yet supported.")
+        raise ValueError("Functions of operators are not yet supported.")
     if isinstance(factor, sin):
         return order, ('other', None)
     return 0, ('other', None)
@@ -204,7 +206,7 @@ def get_order(factor: conjugate):
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError(f"Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugate of operators are not yet supported.")
     return get_order(factor)
 
 @multimethod
@@ -394,7 +396,7 @@ def get_count_boson(factor: conjugate):
     """
     factor = factor.args[0]
     if factor.has(Operator):
-        raise ValueError(f"Conjugate of operators are not yet supported.")
+        raise ValueError("Conjugate of operators are not yet supported.")
     return get_count_boson(factor)
 
 @register_each(get_count_boson, RDSymbol, int, float, complex, Integer, Float, ImaginaryUnit, One, Half, Rational, Pi, exp)
@@ -707,8 +709,11 @@ def get_block_mask(block_sizes):
         The generated block structure matrix
     """
     # functions for generating blocks
-    block = lambda i, j: np_ones((i, j))
-    zero = lambda i, j: np_zeros((i, j))
+    def block(i, j):
+        return np_ones((i, j))
+
+    def zero(i, j):
+        return np_zeros((i, j))
     
     
     n = len(block_sizes) # initial block structure
@@ -887,7 +892,7 @@ def get_perturbative_expression(expr, structure, subspaces=None):
     if min_order < 0:
         term_negative = [Mul(*terms['other'])
                          for terms in expr_ordered_dict[min_order]]
-        error_message = f"The expression contains the terms ["
+        error_message = "The expression contains the terms ["
         error_message += ", ".join([f"{term}" for term in term_negative])
         error_message += f"] which have a total negative order {min_order}. Something on your definition is maybe wrong. Otherwise, consider redefining the unperturbed Hamiltonian."
         raise ValueError(error_message)
@@ -895,7 +900,7 @@ def get_perturbative_expression(expr, structure, subspaces=None):
     is_integer_order = orders.astype(int) - orders
 
     if not np_all(is_integer_order == 0):
-        error_message = f"The Hamiltonian contains terms whose total perturbative order is not an integer: "
+        error_message = "The Hamiltonian contains terms whose total perturbative order is not an integer: "
         non_integer_orders = orders[is_integer_order != 0]
         for order in non_integer_orders:
             term_non_integer = [Mul(*terms['other'])

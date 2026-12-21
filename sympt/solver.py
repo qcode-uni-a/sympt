@@ -45,20 +45,48 @@ To Do:
 
 
 # Local application/library imports
-from .classes import *
-from .utils import *
-
-# Third-party imports
-from tqdm import tqdm, trange
-from tabulate import tabulate
-from sympy import (Rational as sp_Rational, factorial as sp_factorial,
-                   nsimplify as sp_nsimplify, simplify as sp_simplify,
-                   Add as sp_Add, Matrix as sp_Matrix, eye as sp_eye)
-from numpy import any as np_any
 # import deep copy
 from copy import copy
 
-from .logging_config import setup_logger
+from numpy import all as np_all
+from numpy import any as np_any
+from numpy import array as np_array
+from numpy import nonzero as np_nonzero
+from numpy import prod as np_prod
+from numpy import sum as np_sum
+from numpy import vectorize as np_vectorize
+from numpy import zeros as np_zeros
+from sympy import Add as sp_Add
+from sympy import I, ImmutableDenseMatrix, Matrix, Mul, MutableDenseMatrix, Pow, Rational, S, cos, exp, sin
+from sympy import Matrix as sp_Matrix
+from sympy import Rational as sp_Rational
+from sympy import eye as sp_eye
+from sympy import factorial as sp_factorial
+from sympy import nsimplify as sp_nsimplify
+from sympy import simplify as sp_simplify
+from sympy import zeros as sp_zeros
+from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
+
+# Third-party imports
+from tqdm import tqdm, trange
+
+from sympt.classes import Block, Blocks, Expression, MulGroup, RDBasis, RDCompositeBasis, RDOperator, hbar, t
+from sympt.logging_config import setup_logger
+from sympt.utils import (
+    P,
+    T,
+    apply_commutation_relations,
+    apply_substituitions,
+    commutator,
+    count_bosonic_subspaces,
+    extract_frequencies,
+    extract_ns,
+    get_order,
+    get_perturbative_expression,
+    group_by_operators,
+    memoized,
+    separate_diagonal_off_diagonal,
+)
 
 logger = setup_logger(__name__)
 
@@ -404,7 +432,8 @@ class EffectiveFrame:
                 # Raise an error if the perturbative interaction is not provided
                 raise ValueError(
                     'The perturbative interaction must be provided for the regular Schrieffer-Wolff transformation')
-            b_p = lambda ps : ps
+            def b_p(ps):
+                return ps
 
         # Check if the mask is used in the full diagonalization mode
         if method == 'FD':
@@ -414,7 +443,8 @@ class EffectiveFrame:
                 logger.info(
                     'The mask is not used in the full diagonalization mode and it will be ignored')
             
-            b_p = lambda x: separate_diagonal_off_diagonal(x[0] + x[1])
+            def b_p(x):
+                return separate_diagonal_off_diagonal(x[0] + x[1])
 
 
         # Check if the perturbative interaction will be added to the full Hamiltonian
@@ -439,7 +469,8 @@ class EffectiveFrame:
             # Add the structure of the bosonic subspaces to the mask
             mask.add_structure(self.__structure)
 
-            b_p = lambda x: mask.apply_mask(x[0] + x[1])
+            def b_p(x):
+                return mask.apply_mask(x[0] + x[1])
 
         elif method == 'ACE' and mask is None:
             raise ValueError(f'The mask must be provided for the {method} method.')
