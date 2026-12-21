@@ -27,12 +27,7 @@ Functions:
 
 Dependencies:
 -------------
-ipython==8.28.0
-multimethod==1.12
-numpy==2.1.2
-sympy==1.13.3
-tabulate==0.9.0
-tqdm==4.66.5
+See `dependencies` in pyproject.toml.
 
 - utils.py
 - classes.py

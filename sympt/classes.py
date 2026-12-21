@@ -28,8 +28,7 @@ Classes:
 
 Dependencies:
 -------------
-numpy==2.1.2
-sympy==1.13.3
+See `dependencies` in pyproject.toml.
 """
 
 global_variables = ['hbar', 't']
