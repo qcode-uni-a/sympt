@@ -1,0 +1,100 @@
+"""The solver against results known in closed form: a two-level system (exact
+eigenvalues and rotation) and the quantum Rabi model in the dispersive regime."""
+import pytest
+import sympy as sp
+
+from sympt import *
+
+
+def truncate(M, g, order):
+    """Drops every power of g above `order` from each matrix element."""
+    return M.applyfunc(lambda e: sp.series(sp.expand(e), g, 0, order + 1).removeO())
+
+
+@pytest.fixture
+def two_level():
+    """H = Omega/2 sigma_z + g sigma_x, with g the perturbation."""
+    Omega = RDSymbol('Omega', order=0, positive=True, real=True)
+    g = RDSymbol('g', order=1, positive=True, real=True)
+    Spin = RDBasis('sigma', dim=2)
+    s0, sx, sy, sz = Spin.basis
+    return Omega, g, Spin, sx, sz
+
+
+@pytest.fixture
+def rabi():
+    """The quantum Rabi model, H = omega a^dagger a + Omega/2 sigma_z + g (a^dagger + a) sigma_x."""
+    omega = RDSymbol('omega', order=0, positive=True, real=True)
+    Omega = RDSymbol('Omega', order=0, positive=True, real=True)
+    g = RDSymbol('g', order=1, positive=True, real=True)
+    Spin = RDBasis('sigma', dim=2)
+    s0, sx, sy, sz = Spin.basis
+    a = BosonOp('a')
+    ad = Dagger(a)
+    frame = EffectiveFrame(omega * ad * a + Omega / 2 * sz, g * (ad + a) * sx, subspaces=[Spin], verbose=False)
+    return frame, omega, Omega, g, a, ad, sx, sz
+
+
+@pytest.mark.parametrize("method", ["SW", "FD"])
+def test_two_level_energies_are_the_exact_series(two_level, method):
+    # the eigenvalues are +-sqrt(Omega^2/4 + g^2): its series in g, to fourth order
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    frame.solve(max_order=4, method=method)
+
+    exact = sp.sqrt(Omega**2 / 4 + g**2).series(g, 0, 5).removeO()
+    assert sp.simplify(frame.get_H(return_form='matrix') - sp.diag(exact, -exact)) == sp.zeros(2)
+    assert sp.simplify(frame.get_H(return_form='operator') - exact * sz) == 0
+    assert set(frame.H_corrections) == {0, 2, 4}  # odd orders vanish
+
+
+def test_two_level_rotation(two_level):
+    # U is unitary and takes H to H_eff = U H U^dagger, to the order solved
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    frame.solve(max_order=4, method='SW')
+    U = frame.get_U(return_form='matrix')
+    H = Omega / 2 * sz.matrix + g * sx.matrix
+
+    assert truncate(U.H * U, g, 4) == sp.eye(2)
+    assert sp.simplify(truncate(U * H * U.H, g, 4) - frame.get_H(return_form='matrix')) == sp.zeros(2)
+    # the exact rotation has angle theta / 2, tan(theta) = 2 g / Omega
+    half = sp.atan(2 * g / Omega) / 2
+    assert sp.simplify(U[0, 1] - sp.sin(half).series(g, 0, 5).removeO()) == 0
+    assert sp.simplify(U[0, 0] - sp.cos(half).series(g, 0, 5).removeO()) == 0
+    # rotating H with the frame gives H_eff again
+    rotated = frame.rotate(H, max_order=4, return_form='matrix')
+    assert sp.simplify(rotated - frame.get_H(return_form='matrix')) == sp.zeros(2)
+
+
+def dispersive(omega, Omega, g, ad, a, sz, squeezing):
+    """The Rabi model to second order (Zueco et al., 10.1103/PhysRevA.80.033846;
+    10.1038/srep45587): Bloch-Siegert shifts, and with SW the two-photon terms."""
+    chi = g**2 / (Omega**2 - omega**2)
+    H = omega * ad * a + Omega / 2 * sz + chi * Omega * sz * (2 * ad * a + 1) + chi * omega
+    if squeezing:
+        H += chi * Omega * sz * (ad**2 + a**2)
+    return H
+
+
+def test_rabi_schrieffer_wolff(rabi):
+    frame, omega, Omega, g, a, ad, sx, sz = rabi
+    frame.solve(max_order=2, method='SW')
+    expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
+    assert sp.simplify(sp.expand(frame.get_H(return_form='operator') - expected)) == 0
+
+
+def test_rabi_full_diagonalization(rabi):
+    # FD also removes the two-photon terms: only a^dagger a and sigma_z remain
+    frame, omega, Omega, g, a, ad, sx, sz = rabi
+    frame.solve(max_order=2, method='FD')
+    expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=False)
+    assert sp.simplify(sp.expand(frame.get_H(return_form='operator') - expected)) == 0
+
+
+def test_rabi_ace_mask_matches_schrieffer_wolff(rabi):
+    # a mask removing exactly the sigma_x a coupling gives the SW result
+    frame, omega, Omega, g, a, ad, sx, sz = rabi
+    frame.solve(max_order=2, method='ACE', mask=Block(fin=sx.matrix, inf=a))
+    expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
+    assert sp.simplify(sp.expand(frame.get_H(return_form='operator') - expected)) == 0
