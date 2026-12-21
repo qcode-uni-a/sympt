@@ -1,5 +1,4 @@
 """
-Branch: Optimizations branch
 Title: Solver for sympt package
 Date: 8 January 2025
 Authors:
@@ -11,18 +10,23 @@ DOI: https://doi.org/10.48550/arXiv.2412.10240
 
 Description:
 ------------
-This module provides classes and functions for solving perturbative expansions and transformations for quantum
-systems using the Schrieffer-Wolff transformation technique. It contains utilities to compute commutators,
-apply transformations, and obtain the effective Hamiltonian.
+This module solves perturbative transformations of quantum systems: the Schrieffer-Wolff transformation (SW),
+full diagonalization (FD) and arbitrary coupling elimination (ACE). The transformation is written as
+U = 1 + sum_n (W_n + Eta_n), with W_n Hermitian and Eta_n anti-Hermitian, and the effective Hamiltonian is
+U H U^dagger, computed order by order.
 
 Classes:
 --------
-1. EffectiveFrame: Encapsulates methods for solving the Schrieffer-Wolff transformation for a Hamiltonian.
+1. EffectiveFrame: Sets up and solves the transformation for a Hamiltonian, and returns the effective
+   Hamiltonian, U, S and rotated operators.
 
 Functions:
 ----------
-1. Denominator: Computes the energy denominator for off-diagonal elements of the Hamiltonian.
-2. get_S: Solves for the anti-Hermitian matrix S in the Schrieffer-Wolff transformation.
+1. get_Eta: Computes the anti-Hermitian part Eta of U at one order, from the terms to eliminate.
+2. w_uv_delta: Computes the energy denominator of one matrix element.
+3. get_w_delta: Returns a cached function giving the matrix of energy denominators for a boson shift.
+4. get_P_generator: Returns a cached function giving the terms of each order known from lower orders.
+5. get_W_generator: Returns a cached function giving the Hermitian part W of U at each order.
 
 Dependencies:
 -------------
@@ -33,19 +37,19 @@ See `dependencies` in pyproject.toml.
 
 To Do:
 ------
-[ ] Denominator function can be memoized for better performance.
+[ ] The energy denominators (w_uv_delta) can be memoized for better performance.
 [ ] Implement parallelization for the computation of the energy denominator.
 
 [ ] Eta (W) functions can be optimized by using the Hermitian property of Ps and the anti-Hermitian (Hermitian) property of Eta (W).
 [ ] Implement parallelization for the computation of the anti-Hermitian Operator Eta (W).
 
-[ ] Prepare the result method can be optimized for better performance by parallelizing the conversion to matrix form.
+[ ] The result preparation (__prepare_result) can be optimized by parallelizing the conversion to matrix form.
 """
 
-# Local application/library imports
-# import deep copy
+# Standard library imports
 from copy import copy
 
+# Third-party imports
 from numpy import all as np_all
 from numpy import any as np_any
 from numpy import array as np_array
@@ -64,10 +68,9 @@ from sympy import nsimplify as sp_nsimplify
 from sympy import simplify as sp_simplify
 from sympy import zeros as sp_zeros
 from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
-
-# Third-party imports
 from tqdm import tqdm, trange
 
+# Local imports
 from sympt.classes import Block, Blocks, Expression, MulGroup, RDBasis, RDCompositeBasis, RDOperator, hbar, t
 from sympt.logging_config import setup_logger
 from sympt.utils import (
@@ -90,7 +93,36 @@ logger = setup_logger(__name__)
 
 
 def get_Eta(W_delta, P_, correct_denominator=False):
+    """
+    Computes the anti-Hermitian part Eta of the transformation at one order.
 
+    Eta is chosen so that its commutator with the zeroth-order Hamiltonian cancels the terms to eliminate,
+    [H0, Eta] = P_: each matrix element of each MulGroup of `P_` is divided by its energy denominator.
+
+    Parameters
+    ----------
+    W_delta : callable
+        The function returned by `get_w_delta`: maps a boson shift (tuple of int) to the array of energy
+        denominators.
+    P_ : Expression
+        The terms of this order to eliminate (the "to remove" part of P).
+    correct_denominator : bool, optional
+        If True, the time dependence of each term exp(I*E*t/hbar) is taken into account by adding E to its
+        energy denominator, so that [H0, Eta] - I*hbar*dEta/dt = P_. The solver uses this for drives whose
+        frequency is of zeroth order (default is False).
+
+    Returns
+    -------
+    Expression
+        The generator Eta for this order (an empty Expression if `P_` is empty).
+
+    Raises
+    ------
+    ValueError
+        Without `correct_denominator`: if the energy denominators of all non-zero elements of a MulGroup vanish.
+        With it: if a diagonal element without boson shift would have to be eliminated, or if a corrected
+        denominator is zero (degenerate states).
+    """
     if not np_any(P_.expr):
         return Expression()
 
@@ -140,23 +172,24 @@ def get_Eta(W_delta, P_, correct_denominator=False):
 
 def w_uv_delta(H0_expr, uu, vv, Delta):
     """
-    Computes the energy denominator for off-diagonal elements of the Hamiltonian during the Schrieffer-Wolff transformation.
+    Computes the energy denominator of one matrix element, used to eliminate it.
 
     Parameters
     ----------
     H0_expr : Expression
-        The zeroth-order Hamiltonian.
+        The zeroth-order Hamiltonian: diagonal, with its bosonic parts written as powers of number operators.
     uu : int
         The row index of the matrix element.
     vv : int
         The column index of the matrix element.
     Delta : ndarray
-        The shift between different bosonic states.
+        The boson shift of the matrix element: the change of each boson number (MulGroup.delta).
 
     Returns
     -------
     Expr
-        The energy difference between the matrix elements uu and vv after applying Delta.
+        E_uu(N) - E_vv(N - Delta): the energy of state uu minus that of state vv, with the number operators N of
+        the second one shifted by Delta.
     """
     E = 0
     for mul_group in H0_expr.expr:
@@ -180,6 +213,21 @@ def w_uv_delta(H0_expr, uu, vv, Delta):
 
 
 def get_w_delta(H0_expr):
+    """
+    Returns a cached function giving the matrix of energy denominators for a boson shift.
+
+    Parameters
+    ----------
+    H0_expr : Expression
+        The zeroth-order Hamiltonian (see `w_uv_delta`).
+
+    Returns
+    -------
+    memoized
+        A function `w_delta(delta)` that takes the boson shift as a tuple of int and returns an object ndarray
+        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, delta)`.
+        The diagonal is left 0 when the shift is zero. Results are cached per shift.
+    """
     fin_shape = H0_expr.expr[0].fn.shape
 
     def w_delta(delta):
@@ -196,8 +244,36 @@ def get_w_delta(H0_expr):
 
 
 def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
-    # Hs contains only the B(H) terms
-    # Vs contains only the B_(H) terms
+    """
+    Returns a cached function giving, for each order, the terms of the rotated Hamiltonian known from lower orders.
+
+    With U = 1 + sum_n (W_n + Eta_n), the order-n part of U H U^dagger is P_n - [H0, Eta_n], where P_n is fixed
+    by the Hamiltonian and by W and Eta of lower orders. Every term is kept split in a part to remove and a part
+    to keep: a product of two parts of the same kind is to keep, a product of two different kinds is to remove.
+
+    The dictionaries are read when an order is requested, so the solver fills them order by order and they must
+    hold every lower order by then.
+
+    Parameters
+    ----------
+    Hs_memory : dict
+        For each order, the part of the Hamiltonian to keep (Expression).
+    Vs_memory : dict
+        For each order, the part of the Hamiltonian to remove (Expression).
+    Ws_memory : dict
+        For each order, the Hermitian part W of U as a pair (to remove, to keep) of Expressions.
+    Etas_memory : dict
+        For each order, the anti-Hermitian part Eta of U (Expression, all of it to remove).
+    Ps_memory : dict
+        For each order, P as a pair (to remove, to keep) of Expressions.
+
+    Returns
+    -------
+    memoized
+        A function `P(order)` returning the pair (P_to_remove, P_to_keep) of Expressions for that order.
+    """
+    # Hs contains only the B(H) terms (the parts to keep)
+    # Vs contains only the B_(H) terms (the parts to remove)
 
     @memoized
     def W(i, j):
@@ -281,6 +357,23 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
 
 
 def get_W_generator(Ws_memory, Eta_memory):
+    """
+    Returns a cached function giving the Hermitian part W of the transformation at each order.
+
+    Unitarity of U = 1 + sum_n (W_n + Eta_n) fixes W_n = -1/2 sum_{i+j=n} (W_i W_j - Eta_i Eta_j), with i, j >= 1.
+
+    Parameters
+    ----------
+    Ws_memory : dict
+        For each lower order, W as a pair (to remove, to keep) of Expressions.
+    Eta_memory : dict
+        For each lower order, the anti-Hermitian part Eta (Expression, all of it to remove).
+
+    Returns
+    -------
+    memoized
+        A function `get_W(order)` returning the pair (W_to_remove, W_to_keep) of Expressions for that order.
+    """
 
     def get_W(order):
         W_to_remove, W_to_keep = Expression(), Expression()
@@ -294,6 +387,7 @@ def get_W_generator(Ws_memory, Eta_memory):
             W_to_keep = W_to_keep + Wi_to_keep * Wj_to_keep + Wi_to_remove * Wj_to_remove
             W_to_remove = W_to_remove + Wi_to_keep * Wj_to_remove + Wi_to_remove * Wj_to_keep
 
+            # The W*Eta cross terms below cancel between U U^dagger = 1 and U^dagger U = 1, so they are left out.
             # -(Wi_k + Wi_R) * Ej
             # W_to_keep   = W_to_keep   - Wi_to_remove * Ej
             # W_to_remove = W_to_remove - Wi_to_keep   * Ej
@@ -311,27 +405,47 @@ def get_W_generator(Ws_memory, Eta_memory):
 
 class EffectiveFrame:
     """
-    A class representing the effective frame obtained via the Schrieffer-Wolff transformation.
+    The effective frame of a Hamiltonian, obtained with the Schrieffer-Wolff transformation (SW), full
+    diagonalization (FD) or arbitrary coupling elimination (ACE).
+
+    The transformation U is computed order by order, with the perturbative orders given by the `order` of the
+    RDSymbols in the Hamiltonian; the effective Hamiltonian is U H U^dagger.
 
     Attributes
     ----------
-    H_input : Expression or Matrix
-        The zeroth-order Hamiltonian.
-    V_input : Expression or Matrix
-        The perturbative interaction Hamiltonian.
-    subspaces : list, optional
-        The list of subspaces to consider in the transformation.
+    H_input : Expr or Matrix
+        The Hamiltonian H as given, with sines and cosines of the time t written as exponentials.
+    V_input : Expr or Matrix or None
+        The perturbation V as given (same rewriting), or None.
+    subspaces : list of RDBasis or None
+        The finite subspaces of the Hamiltonian.
+    symbol_values : dict or None
+        Values substituted for symbols before solving.
+    verbose : bool
+        Whether progress bars and info messages are shown.
+    commutation_relations : dict
+        The bosonic commutation relations used to normal-order the results (see `get_commutation_relations`).
+    H, U, S : Expr, Matrix or dict
+        Set by `get_H`, `get_U` and `get_S`: the result in the form last requested.
+    H_corrections, U_corrections, S_corrections : dict
+        Set with them: the term of each order ({order: term}), in the same form.
 
     Methods
     -------
-    solve(max_order=2, full_diagonalization=False, mask=None):
-        Solves for the effective Hamiltonian using the Schrieffer-Wolff transformation.
+    solve(max_order=2, method="SW", mask=None, extract_ns=False):
+        Computes the transformation and the effective Hamiltonian up to `max_order`.
 
-    get_H(return_operator_form=True):
-        Returns the effective Hamiltonian in either operator form or matrix form.
+    get_H(return_form=None):
+        Returns the effective Hamiltonian.
 
-    rotate(expr, max_order=None, return_operator_form=True):
-        Rotates a given expression according to the computed transformation S.
+    get_U(return_form=None):
+        Returns the transformation U.
+
+    get_S(return_form=None, extract_ns=False):
+        Returns the generator S of U = exp(-S).
+
+    rotate(expr, max_order=None, return_form=None, extract_ns=False):
+        Transforms an operator into the effective frame, U expr U^dagger.
     """
 
     def __init__(self, H, V=None, subspaces=None, symbol_values=None, verbose=True):
@@ -340,12 +454,28 @@ class EffectiveFrame:
 
         Parameters
         ----------
-        H : Expression
-            The zeroth-order Hamiltonian.
-        V : Expression
-            The perturbative interaction Hamiltonian (default is None).
-        subspaces : list, optional
-            A list of subspaces to consider (default is None).
+        H : Expr or Matrix
+            The Hamiltonian, written with RDOperators of `subspaces`, bosonic operators (BosonOp) and RDSymbols,
+            or as a sympy Matrix. For "SW", the part that stays (block-)diagonal, with a diagonal zeroth order;
+            for "FD" and "ACE", it can be the whole Hamiltonian.
+        V : Expr or Matrix, optional
+            The perturbation, of the same type (and shape) as `H`. For "SW", the couplings to eliminate: no
+            zeroth-order and no diagonal terms. For "FD" and "ACE" it is added to `H` (default is None).
+        subspaces : list of RDBasis, optional
+            The finite subspaces, in the order of the tensor product. Required if `H` contains RDOperators; for a
+            matrix Hamiltonian, their dimensions must multiply to its size (default is None).
+        symbol_values : dict, optional
+            Values for symbols ({symbol: value}), substituted into each order of `H` and `V` in `solve`, after the
+            perturbative orders have been determined (default is None).
+        verbose : bool, optional
+            If False, progress bars are hidden and the module's logger only shows errors; this logger setting
+            stays for later EffectiveFrame objects too (default is True).
+
+        Raises
+        ------
+        ValueError
+            If `H` contains RDOperators but `subspaces` is not given, or if `H` is a matrix and `V` is not a matrix
+            or has a different shape.
         """
         if isinstance(H, ImmutableDenseMatrix):
             H = sp_Matrix(H)
@@ -383,6 +513,15 @@ class EffectiveFrame:
         logger.info("The EffectiveFrame object has been initialized successfully.")
 
     def get_commutation_relations(self):
+        """
+        Returns the bosonic commutation relations of the Hamiltonian's bosonic modes.
+
+        Returns
+        -------
+        dict
+            {a*Dagger(a): Dagger(a)*a + 1} for each bosonic mode a in `H`, used to normal-order expressions; empty
+            without bosons. Once computed, the stored `commutation_relations` attribute is returned.
+        """
         if hasattr(self, "commutation_relations"):
             return self.commutation_relations
         Ns = np_array(list(self.__structure.keys()))
@@ -395,6 +534,17 @@ class EffectiveFrame:
         return commutation_relations
 
     def formatter(self):
+        """
+        Checks that `H`, `V` and `subspaces` fit together and sets the default return form.
+
+        The default return form is "matrix" for a matrix Hamiltonian without subspaces, "operator" otherwise.
+
+        Raises
+        ------
+        ValueError
+            If `H` contains RDOperators but `subspaces` is not given, or if `H` is a matrix and `V` is not a matrix
+            or has a different shape.
+        """
         if self.H_input.has(RDOperator) and self.subspaces is None:
             raise ValueError("Subspaces must be provided when the Hamiltonian contains RDOperator objects.")
 
@@ -417,7 +567,19 @@ class EffectiveFrame:
                 )
 
     def __checks_and_prepare_solver(self, method, mask, max_order=2):
+        """
+        Checks the input for `method` and `mask`, and prepares the solver.
 
+        Expands H (and V) in perturbative orders, splits each order into the parts to remove and to keep, checks
+        the zeroth order and the time dependence, substitutes `symbol_values` and resets the per-order memories.
+
+        Returns
+        -------
+        H0_expr : Expression
+            The zeroth-order Hamiltonian, with its bosonic parts written with number operators.
+        B_P : callable
+            `B_P(order)` splits P of that order into (to remove, to keep) according to the method.
+        """
         method = method.upper()
         if method not in ["SW", "FD", "ACE"]:
             raise ValueError("Invalid method. Please choose one of the following: SW, FD, ACE.")
@@ -455,7 +617,7 @@ class EffectiveFrame:
             self.__V_old = S.Zero
 
         if method != "FD" and method != "SW" and mask is not None:
-            # Add the Hermitian conjugate and the blocks to the mask. This ensures that the mask is Hermitian
+            # Add the Hermitian conjugate of the mask, so that the mask is Hermitian
             mask = mask + mask.hermitian()
             if isinstance(mask, Block):
                 mask = Blocks(np_array([mask]), subspaces=mask.subspaces)
@@ -477,7 +639,7 @@ class EffectiveFrame:
         # Compute the perturbative expression for the Hamiltonian
         Hs_total = get_perturbative_expression(self.__H_old, self.__structure, self.subspaces)
 
-        # If the full diagonalization or mask routine is used
+        # For each order, the parts of the Hamiltonian to remove (Vs) and to keep (Hs)
         self.__Vs = {}
         self.__Hs = {}
 
@@ -513,11 +675,11 @@ class EffectiveFrame:
                 if h_order == 0:
                     # Separate the diagonal and off-diagonal terms of the Hamiltonian
                     new_vk, new_hk = separate_diagonal_off_diagonal(h_expr)
-                    # If the diagonal terms are not zero
+                    # If the off-diagonal terms are not zero
                     if new_vk.expr.shape[0] != 0:
                         # Check if the zeroth order of the Hamiltonian is diagonal
                         raise ValueError("The zeroth order of the Hamiltonian should be diagonal")
-                    # Set the Hamiltonian to the off-diagonal terms
+                    # Keep the diagonal terms as the zeroth order
                     self.__Hs[h_order] = new_hk
                     continue
 
@@ -538,7 +700,7 @@ class EffectiveFrame:
         )
 
         if self.__do_time_dependent:
-            #### checking if time periodicity is periodic ####
+            #### checking that the time dependence is periodic ####
             for tmp_H_order in self.__Hs.values():
                 if tmp_H_order.is_time_dependent:
                     mulgroups = tmp_H_order.expr
@@ -585,11 +747,11 @@ class EffectiveFrame:
 
             H0_expr = self.__Hs.get(0)
 
-        # Extract the number operators from  the zeroth-order Hamiltonian
+        # Write the bosonic parts of the zeroth-order Hamiltonian with number operators
         H0_expr, self.__ns = extract_ns(H0_expr, self.__structure)
         H0_expr = H0_expr.simplify()
 
-        # Initialize the dictionary to store the anti-Hermitian operator S for each order
+        # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P, Q and the result
         self.__Up = {0: Expression()}
         self.__Upc = {0: Expression()}
         self.__Ws = {0: (Expression(), Expression()), 1: (Expression(), Expression())}
@@ -607,19 +769,38 @@ class EffectiveFrame:
 
     def solve(self, max_order=2, method="SW", mask=None, extract_ns=False):
         """
-        Solves for the effective Hamiltonian up to the specified order using the Schrieffer-Wolff transformation.
+        Computes the transformation and the effective Hamiltonian up to the specified order.
+
+        The results are read with `get_H`, `get_U`, `get_S` and `rotate`. A time-dependent Hamiltonian is supported
+        if its time dependence is periodic (sines, cosines or exponentials of I*omega*t), with all frequencies of
+        the same perturbative order.
 
         Parameters
         ----------
         max_order : int, optional
             The maximum perturbative order to solve for (default is 2).
         method : str, optional
-            Supported methods:
-                - SW  : Regular Schrieffer-Wolff transformation.
-                - FD  : Full diagonalization.
-                - ACE : Arbitrary coupling elimination least action.
-        mask : Expression, optional
-            A mask expression used for selectively applying transformations (default is None).
+            The method, in upper or lower case (default is "SW"):
+                - "SW"  : Schrieffer-Wolff transformation: eliminates `V`; `V` is required.
+                - "FD"  : Full diagonalization: eliminates every off-diagonal term; `V`, if given, is added to `H`
+                  and `mask` is ignored.
+                - "ACE" : Arbitrary coupling elimination (least action): eliminates the couplings selected by
+                  `mask`; `V`, if given, is added to `H`.
+        mask : Block or Blocks, optional
+            The couplings to eliminate, required for "ACE" and ignored otherwise. Its Hermitian conjugate is
+            added automatically, and its subspaces must be in the order of the frame's (default is None).
+        extract_ns : bool, optional
+            If True, the bosonic operators of the effective Hamiltonian and of U are rewritten with the number
+            operators on the left: Dagger(a)**2*a becomes (Dagger(a)*a - 1)*Dagger(a) (default is False).
+
+        Raises
+        ------
+        ValueError
+            If `method` is unknown, `V` is missing for "SW", `mask` is missing for "ACE", the zeroth order of
+            the Hamiltonian is missing, not diagonal or time-dependent, `V` has a zeroth order or diagonal terms
+            ("SW"), the time dependence is not periodic or its frequencies have different, negative or
+            non-integer orders, the mask's subspaces are in a different order, or a coupling can't be eliminated
+            because its energy denominator vanishes.
         """
 
         # Prepare the Hamiltonians and perturbative interactions
@@ -720,8 +901,9 @@ class EffectiveFrame:
         """
         Prepares the result for the effective Hamiltonian or an operator after solving or rotating.
 
-        This method converts the final operator expression into either operator form or matrix form depending on the
-        value of the `return_form` parameter.
+        This method converts the final Expression into operator, matrix or dictionary form depending on the
+        value of the `return_form` parameter. Without subspaces, the operator forms of a matrix with more than one
+        row create a finite subspace "f" of its dimension and store it in `subspaces`.
 
         Parameters
         ----------
@@ -730,14 +912,22 @@ class EffectiveFrame:
         return_form : str, optional
             If 'operator', returns the result in operator form (default is 'operator').
             If 'matrix', returns the matrix form.
-            If 'dict' or 'dict_operator', returns the dictionary form with projected finite subspaces.
-            If 'dict_matrix', returns the dictionary form with the full matrix.
+            If 'dict_operator', returns a dictionary {bosonic operators: finite part in operator form}.
+            If 'dict_matrix', returns a dictionary {bosonic operators: finite part as a matrix}.
+            A bare 'dict' isn't accepted here: the callers turn it into one of these two.
+        disable : bool, optional
+            If True, the progress bar of the conversion is hidden (default is True).
 
         Returns
         -------
-        Expr or Matrix
-            The resulting operator in the chosen form. If `return_form` is True, it returns an operator expression.
-            If False, it returns the matrix form of the operator.
+        Expr, Matrix or dict
+            The result in the chosen form. The matrix form is S.Zero for an empty Expression, and a scalar for a
+            1x1 matrix without subspaces.
+
+        Raises
+        ------
+        ValueError
+            If `return_form` is not one of these forms.
         """
 
         if "operator" in return_form:
@@ -835,10 +1025,10 @@ class EffectiveFrame:
         Parameters
         ----------
         collection : dict
-            The dictionary (e.g. self.__Hs_final or U) whose values will be converted.
+            The dictionary {order: Expression} (e.g. self.__Hs_final or U) whose values will be converted.
         ret_form : str
             The desired output form. Valid values are 'operator', 'matrix', 'dict',
-            'dict_operator', or 'dict_matrix'.
+            'dict_operator', or 'dict_matrix'; 'dict' means 'dict_' followed by the default return form.
         cache_attrs : dict
             A dictionary mapping conversion types to a tuple of attribute names for caching.
             For example, for H one might have:
@@ -854,7 +1044,14 @@ class EffectiveFrame:
 
         Returns
         -------
-        The converted result in the requested form.
+        Expr, Matrix or dict
+            The converted result in the requested form: the sum over all orders (for the dictionary forms, the
+            dictionaries of all orders merged by key). Results are cached per form.
+
+        Raises
+        ------
+        ValueError
+            If `ret_form` is not one of the valid forms.
         """
         if ret_form in ["operator", "matrix"]:
             # Choose the summing function depending on the form.
@@ -913,20 +1110,34 @@ class EffectiveFrame:
 
     def get_H(self, return_form=None):
         """
-        Returns the effective Hamiltonian.
+        Returns the effective Hamiltonian, summed over all orders up to the order solved for.
+
+        The result is also stored in `H`, and the term of each order in `H_corrections` ({order: term}).
 
         Parameters
         ----------
         return_form : str, optional
-            If 'operator', returns the result in operator form (default is 'operator').
-            If 'matrix', returns the matrix form.
-            If 'dict' or 'dict_operator', returns the dictionary form with projected finite subspaces.
-            If 'dict_matrix', returns the dictionary form with the full matrix.
+            The form of the result. The default (None) is 'matrix' if `H` was given as a matrix without
+            subspaces, 'operator' otherwise.
+                - 'operator': a sympy expression in the finite operators (RDOperator) and bosonic operators. A
+                  matrix Hamiltonian larger than 1x1 without subspaces gets a finite subspace named "f" for this.
+                - 'matrix': a sympy Matrix on the finite subspaces, whose elements can contain bosonic operators
+                  (a scalar for a 1x1 Hamiltonian without subspaces).
+                - 'dict_operator': a dict {bosonic operators (1 if none): finite part in operator form}.
+                - 'dict_matrix': a dict {bosonic operators (1 if none): finite part as a Matrix}.
+                - 'dict': 'dict_operator' or 'dict_matrix', following the default form.
 
         Returns
         -------
-        Expression or Matrix
+        Expr, Matrix or dict
             The effective Hamiltonian in the specified form.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If `return_form` is not one of the forms above.
         """
         return_form = self.__return_form if return_form is None else return_form
         # Filter out entries with empty expressions.
@@ -945,20 +1156,28 @@ class EffectiveFrame:
 
     def get_U(self, return_form=None):
         """
-        Returns the effective frame transformation U.
+        Returns the unitary transformation U to the effective frame, up to the order solved for.
+
+        U = 1 + sum_n (W_n + Eta_n), and the effective Hamiltonian is U H U^dagger. The result is also stored in
+        `U`, and the term of each order in `U_corrections` ({order: term}, with the identity at order 0).
 
         Parameters
         ----------
         return_form : str, optional
-            If 'operator', returns the result in operator form (default is 'operator').
-            If 'matrix', returns the matrix form.
-            If 'dict' or 'dict_operator', returns the dictionary form with projected finite subspaces.
-            If 'dict_matrix', returns the dictionary form with the full matrix.
+            The form of the result: 'operator', 'matrix', 'dict', 'dict_operator' or 'dict_matrix', as in `get_H`
+            (default is None: the frame's default form).
 
         Returns
         -------
-        Expression or Matrix
-            The effective frame transformation U in the specified form.
+        Expr, Matrix or dict
+            The transformation U in the specified form.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If `return_form` is not one of the forms above.
         """
         if not hasattr(self, "_EffectiveFrame__Up"):
             raise AttributeError("The Hamiltonian has not been solved yet. Please run the solver method first.")
@@ -984,20 +1203,31 @@ class EffectiveFrame:
 
     def get_S(self, return_form=None, extract_ns=False):
         """
-        Returns the effective frame transformation S.
+        Returns the anti-Hermitian generator S of the transformation, up to the order solved for.
+
+        S is defined by U = exp(-S), so the effective Hamiltonian is exp(-S) H exp(S); it is computed from the
+        Eta of each order. The result is also stored in `S`, and the term of each order in `S_corrections`.
 
         Parameters
         ----------
         return_form : str, optional
-            If 'operator', returns the result in operator form (default is 'operator').
-            If 'matrix', returns the matrix form.
-            If 'dict' or 'dict_operator', returns the dictionary form with projected finite subspaces.
-            If 'dict_matrix', returns the dictionary form with the full matrix.
+            The form of the result: 'operator', 'matrix', 'dict', 'dict_operator' or 'dict_matrix', as in `get_H`
+            (default is None: the frame's default form).
+        extract_ns : bool, optional
+            If True, the bosonic operators of S are rewritten with the number operators on the left, as in
+            `solve` (default is False).
 
         Returns
         -------
-        Expression or Matrix
-            The effective frame transformation S in the specified form.
+        Expr, Matrix or dict
+            The generator S in the specified form.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If `return_form` is not one of the forms above.
         """
         if not hasattr(self, "_EffectiveFrame__Up"):
             raise AttributeError("The Hamiltonian has not been solved yet. Please run the solver method first.")
@@ -1028,24 +1258,38 @@ class EffectiveFrame:
 
     def rotate(self, expr, max_order=None, return_form=None, extract_ns=False):
         """
-        Rotates a given expression according to the computed transformation S.
+        Transforms an operator into the effective frame: U expr U^dagger, up to `max_order`.
+
+        In a time-dependent frame, I*hbar times the terms Q that `solve` adds for the time dependence of U is
+        added at every order. The result is not stored.
 
         Parameters
         ----------
-        expr : Expression
-            The expression to rotate.
+        expr : Expr or Matrix
+            The operator to rotate, written like the Hamiltonian (with the same subspaces and bosonic operators, or
+            as a matrix of the same size).
         max_order : int, optional
-            The maximum order to consider during the rotation (default is None).
+            The maximum order of the result; it can't exceed the order solved for (default is None: that order).
         return_form : str, optional
-            If 'operator', returns the result in operator form (default is 'operator').
-            If 'matrix', returns the matrix form.
-            If 'dict' or 'dict_operator', returns the dictionary form with projected finite subspaces.
-            If 'dict_matrix', returns the dictionary form with the full matrix.
+            The form of the result: 'operator', 'matrix', 'dict', 'dict_operator' or 'dict_matrix', as in `get_H`
+            (default is None: the frame's default form).
+        extract_ns : bool, optional
+            If True, the bosonic operators of the orders above zero are rewritten with the number operators on the
+            left, as in `solve` (default is False).
 
         Returns
         -------
-        Expression or Matrix
-            The rotated expression in the specified form.
+        Expr, Matrix or dict
+            The rotated operator in the specified form.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        KeyError
+            If `max_order` is higher than the order solved for.
+        ValueError
+            If `return_form` is not one of the forms above.
         """
         if max_order is None:
             max_order = self.__max_order
