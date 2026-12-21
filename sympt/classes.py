@@ -1125,9 +1125,8 @@ class MulGroup(Expr):
 
         Returns
         -------
-        bool or None
-            True if the group is diagonal. Otherwise False if a delta is non-zero, and None if `fn` has
-            off-diagonal elements.
+        bool
+            True if the group is diagonal: no boson shift and no off-diagonal elements in `fn`.
         """
         if np_any(self.delta):
             return False
@@ -1135,8 +1134,7 @@ class MulGroup(Expr):
         diag_part_of_fn = sp_diag(*self.fn.diagonal())  # diagonal part of fn
         if cancel(diag_part_of_fn - self.fn) == sp_zeros(m, n):  # if fn contains nothing else but diagonal
             return True
-        else:
-            False
+        return False
 
     def is_t_periodic(self):
         """

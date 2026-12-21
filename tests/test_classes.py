@@ -122,6 +122,12 @@ def test_MulGroup():
     assert np_all(multiplication.Ns == [ad * a, bd * b])
 
 
+def test_mulgroup_is_diagonal():
+    # an off-diagonal group returned None instead of False
+    assert MulGroup(Matrix([[1, 0], [0, 2]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is True
+    assert MulGroup(Matrix([[0, 1], [1, 0]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is False
+
+
 def test_block_sums_keep_their_subspaces():
     spin = RDBasis("sigma_mask", dim=2)
     s0, sx, sy, sz = spin.basis

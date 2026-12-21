@@ -158,6 +158,37 @@ def test_dict_forms(two_level):
     assert sp.simplify(as_operators[1] - H_operator) == 0
 
 
+def test_verbose_is_per_frame(two_level, caplog):
+    # a quiet frame used to set the shared logger to ERROR, silencing every later verbose frame. caplog records what
+    # the logger lets through, without changing its level (that would hide the bug).
+    Omega, g, Spin, sx, sz = two_level
+    EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    caplog.clear()
+    EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=True)
+    assert "initialized successfully" in caplog.text
+    caplog.clear()
+    quiet = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    quiet.solve(max_order=2, method="SW")
+    assert caplog.text == ""
+
+
+def test_rotate_follows_verbose(two_level, capsys):
+    # rotate's conversion showed its progress bar even for a quiet frame
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    frame.solve(max_order=2, method="SW")
+    capsys.readouterr()
+    frame.rotate(g * sx, max_order=2, return_form="matrix")
+    assert capsys.readouterr().err == ""
+
+
+def test_get_H_before_solve(two_level):
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
+    with pytest.raises(AttributeError, match="run the `solve` method first"):
+        frame.get_H()
+
+
 def test_ace_with_a_mask_built_from_a_matrix(rabi):
     # the mask's subspaces used to be stored as RDBasis objects, so the solver's check always failed
     frame, omega, Omega, g, a, ad, sx, sz = rabi
