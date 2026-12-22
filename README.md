@@ -214,6 +214,9 @@ pip install --group examples         # the example notebooks (F1 and F2 need LaT
 pytest --nbmake examples
 ```
 
+`tests/test_published_results.py` compares SymPT with published formulas and exactly solvable models. It is also the
+benchmark for the solver: `pytest tests/test_published_results.py --durations=0` lists the time of each model.
+
 Code style is checked before every commit by [pre-commit](https://pre-commit.com) (ruff for
 lint and format, with explicit absolute imports only: `from sympt.classes import RDSymbol`,
 never `from .classes import ...` or `import *`). Set it up once:
