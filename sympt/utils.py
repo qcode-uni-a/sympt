@@ -833,16 +833,24 @@ def create_nest_commute(Os_dicts: Any, Ss: Any) -> memoized:
 
 def display_dict(dictionary: Mapping[Any, Any]) -> None:
     """
-    Displays a dictionary in an IPython environment, one ``key : value`` line per entry, rendered as LaTeX.
+    Displays a dictionary in a notebook, such as the result of `group_by_operators`.
+
+    Operators as keys give a table that also says what each of them does. For other keys, such as names, there is a line
+    for each entry. The values are shown as they are.
 
     Parameters
     ----------
     dictionary : dict
         A dictionary with keys and values to be displayed. Keys that are Expression objects are simplified first.
     """
-    for key, value in dictionary.items():
-        key = key.simplify() if isinstance(key, Expression) else key
-        display(Math(f"{latex(key)} : {latex(value)}"))
+    from sympt.display import dict_html, plain_dict  # it needs this module
+
+    if any(isinstance(key, (Expression, MulGroup)) for key in dictionary):  # the forms that the solver works with
+        for key, value in dictionary.items():
+            display(Math(f"{latex(key.simplify() if isinstance(key, Expression) else key)} : {latex(value)}"))
+        return
+    text = "\n".join(f"{key} : {value}" for key, value in dictionary.items())
+    display({"text/html": dict_html(dictionary), "text/latex": plain_dict(dictionary), "text/plain": text}, raw=True)
 
 
 def _add_boson_shift(shift: dict[Any, Any], operator: Expr, power: Any) -> None:

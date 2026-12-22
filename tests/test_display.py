@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import sympy as sp
 
-from sympt import BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol, hbar, t
+from sympt import BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol, display_dict, hbar, t
 from sympt.display import Term, math
 
 W, w, u = (RDSymbol(name, order=0, positive=True) for name in ("Omega", "omega", "alpha"))
@@ -59,6 +59,16 @@ def test_a_solved_frame_shows_the_formula_and_its_terms() -> None:
     assert not hasattr(frame, "H") and frame.subspaces == [spin]
 
 
+def test_a_long_formula_is_folded() -> None:
+    mode = BosonOp("a_t")
+    H = w * Dagger(mode) * mode - u / 2 * Dagger(mode) ** 2 * mode**2 + W / 2 * sz
+    html = EffectiveFrame(H, g * sx * (mode + Dagger(mode)), spin, verbose=False).solve(2)._repr_html_()
+    assert '<details><summary class="soft">Whole formula' in html and "Nat = " in text_of(html)
+    html = EffectiveFrame(*rabi, spin, verbose=False).solve(2)._repr_html_()
+    assert '<details open><summary class="soft">Whole formula' in html
+    assert '<details open><summary class="soft">Term by term' in html
+
+
 def test_before_it_is_solved() -> None:
     text = text_of(EffectiveFrame(*rabi, spin, verbose=False)._repr_html_())
     assert "not solved yet" in text and "Effective Hamiltonian" not in text
@@ -78,7 +88,7 @@ def test_matrices_and_subspaces() -> None:
 def test_numbers_and_drives_are_readable() -> None:
     V = hbar * g * sp.cos(w * t) * sx
     text = text_of(EffectiveFrame(hbar * W / 2 * sz, V, spin, verbose=False).solve(2)._repr_html_())
-    assert "cos" in text and "ħ" in text and "hbar" not in text.split("$$")[-1]
+    assert "cos" in text and "ℏ" in text and "hbar" not in text.split("$$")[-1]
     values = {W: 1.001, w: 1.0, g: 0.05}
     with pytest.warns(UserWarning, match="Perturbation theory may fail"):
         frame = EffectiveFrame(*rabi, spin, symbol_values=values, verbose=False).solve(2)
@@ -118,7 +128,19 @@ def test_basis() -> None:
     assert "and 23 more" in text_of(RDBasis("s", 6)._repr_html_())
 
 
-def test_operators_in_mathml() -> None:
-    assert "<msup><mi>a</mi><mrow><mo>&#8224;</mo><mn>2</mn></mrow></msup>" in math(Dagger(a) ** 2)
-    assert "<msup><mi>a</mi><mrow><mn>2</mn></mrow></msup>" in math(a**2)
-    assert "<msub><mi>&#963;</mi><mi>3</mi></msub>" in math(sz) and "bosonop" not in math(rabi[1])
+def test_names_in_latex() -> None:
+    names = [r"\tilde{b}_{SL}", r"E_{\mathrm{ac}}", "varepsilon_0", "Omega"]
+    shown = [text_of(math(RDSymbol(name, order=0))) for name in names]
+    assert shown == ["b~SL", "Eac", "ε0", "Ω"]
+
+
+def test_display_dict(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[Any] = []
+    monkeypatch.setattr("sympt.utils.display", lambda data, raw=False: shown.append(data))
+    display_dict({1: w, sz * Dagger(a) * a: g**2 / W})
+    display_dict({sp.Symbol("H_0"): w * Dagger(a) * a})
+    table, names = (text_of(data["text/html"]) for data in shown)
+    assert "2 termsTermWhat it doesCoefficient" in table and "energy of a, depending on σ" in table
+    assert "H0 = ωa†a" in names and "What it does" not in names
+    # for the terminal, and for programs that only show LaTeX
+    assert shown[1]["text/plain"] == "H_0 : omega*Dagger(a)*a" and shown[1]["text/latex"].startswith("$$H_{0} : ")

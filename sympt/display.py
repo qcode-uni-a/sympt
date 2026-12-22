@@ -9,17 +9,34 @@ from html import escape
 from operator import add
 from typing import Any
 
-from sympy import Expr, Float, Integer, Matrix, Mul, Rational, S, Symbol, cos, factor, latex, simplify, sympify
+from latex2mathml.converter import convert
+from sympy import (
+    Expr,
+    Float,
+    Integer,
+    Matrix,
+    Mul,
+    Rational,
+    S,
+    Symbol,
+    cos,
+    factor,
+    latex,
+    simplify,
+    sympify,
+)
 from sympy.physics.quantum.boson import BosonOp
-from sympy.printing.mathml import MathMLPresentationPrinter
 
-from sympt.classes import RDBasis, RDOperator, hbar, t
+from sympt.classes import RDBasis, RDOperator, t
 from sympt.input_checks import STRONG
 from sympt.shorten import Shortener
 
 # Formulas with more parts than this are folded, and larger matrices are not shown.
 LONG, LARGE = 120, 8
 ROWS = 12
+
+# A formula with more terms than this is folded: the table below it says the same.
+TERMS = 8
 
 NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 
@@ -31,7 +48,8 @@ line-height:1.5;max-width:960px;color:inherit;display:block!important}
 .sympt tr,.sympt tr:nth-child(n),.sympt tr:hover{background:none!important}
 .sympt th,.sympt td{text-align:left!important;border:0;border-bottom:1px solid var(--line);padding:6px 14px 6px 0;
 vertical-align:middle;background:none;max-width:none;white-space:normal}
-.sympt th{font-weight:600;color:var(--soft)}
+.sympt th{font-weight:600;color:var(--soft);white-space:nowrap}
+.sympt td .soft{display:block;min-width:11em}
 .sympt math{font-size:1.15em}
 .sympt mtable{border-left:1px solid;border-right:1px solid;border-radius:9px;padding:0 5px}
 .sympt .soft{color:var(--soft);font-weight:400}
@@ -58,48 +76,13 @@ def page(content: str, plain: str) -> str:
     )
 
 
-class Printer(MathMLPresentationPrinter):
-    """sympy's MathML, with the operators of bosons and finite systems."""
-
-    def _print_BosonOp(self, op: Any, power: Any = None) -> Any:
-        name: Any = self._print(Symbol(str(op.name)))
-        if op.is_annihilation and power is None:
-            return name
-        above = self.dom.createElement("mrow")
-        if not op.is_annihilation:
-            dagger = self.dom.createElement("mo")
-            dagger.appendChild(self.dom.createTextNode("†"))
-            above.appendChild(dagger)
-        if power is not None:
-            exponent: Any = self._print(power)
-            above.appendChild(exponent)
-        result = self.dom.createElement("msup")
-        result.appendChild(name)
-        result.appendChild(above)
-        return result
-
-    def _print_RDOperator(self, op: Any) -> Any:
-        return self._print(op.name)
-
-    def _print_Pow(self, e: Any) -> Any:
-        if isinstance(e.base, BosonOp):
-            return self._print_BosonOp(e.base, e.exp)
-        return super()._print_Pow(e)
-
-
 def math(expr: Any) -> str:
     """Returns a formula as MathML, with four digits for floats."""
     expr = sympify(expr)
     numbers = {number: Integer(number) if number == int(number) else Float(number, 4) for number in expr.atoms(Float)}
-    expr = expr.xreplace({**numbers, hbar: Symbol("ħ")})
-    text = Printer({"mul_symbol": "None"}).doprint(expr)
-    # as numbers, because not every program that shows notebooks knows the names
-    text = text.replace("&InvisibleTimes;", "&#8290;").replace("<mo>-</mo>", "<mo>&#8722;</mo>")
-    # brackets around matrices as lines, because they only grow with the matrix if there is a font for formulas
-    text = text.replace("<mo>[</mo><mtable>", '<mtable displaystyle="true">').replace(
-        "</mtable><mo>]</mo>", "</mtable>"
-    )
-    return f'<math displaystyle="true">{text}</math>'
+    formula = convert(latex(expr.xreplace(numbers), mat_delim=""))
+    # large fractions, also in matrices, whose brackets are lines from the style
+    return formula.replace("<math ", '<math displaystyle="true" ').replace("<mtable>", '<mtable displaystyle="true">')
 
 
 @dataclass(frozen=True)
@@ -186,6 +169,11 @@ def folded(title: str, content: str, note: str = "", is_open: bool = False) -> s
     return f"<details{' open' if is_open else ''}><summary>{title}{note}</summary><div class='body'>{content}</div></details>"
 
 
+def foldable(title: str, content: str, is_open: bool = True) -> str:
+    """Returns a formula or table with a small title that folds it."""
+    return f'<details{" open" if is_open else ""}><summary class="soft">{title}</summary>{content}</details>'
+
+
 def table(header: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
     """Returns a table; its cells are HTML."""
     head = "".join(f"<th>{cell}</th>" for cell in header)
@@ -212,7 +200,9 @@ def whole_formula(name: str, terms: Mapping[Term, Mapping[int, Any]], is_complet
         total = -total if negative else total
         product = total * term.operator if term.operator != 1 else total
         text += f" {sign} {formula(product)}"
-    return f'<div class="sum">{math(Symbol(name))} = {text or math(S.Zero)}{"" if is_complete else " + …"}</div>'
+    dots = "" if is_complete else " + …"
+    result = f'<div class="sum">{math(Symbol(name))} = {text or math(S.Zero)}{dots}</div>'
+    return foldable("Whole formula", result, is_open=len(terms) <= TERMS)
 
 
 def plain_formula(name: str, terms: Mapping[Term, Mapping[int, Any]]) -> str:
@@ -230,7 +220,7 @@ def terms_table(terms: Mapping[Term, Mapping[int, Any]]) -> str:
         description = term.description() + (", oscillates in time" if moves else "")
         cells = [formula(parts[order]) if order in parts else "" for order in orders]
         rows.append([math(term.operator), f'<span class="soft">{description}</span>', *cells])
-    return table(["Term", "What it does", *(f"Order {order}" for order in orders)], rows)
+    return foldable("Term by term", table(["Term", "What it does", *(f"Order {order}" for order in orders)], rows))
 
 
 def couplings_table(couplings: Sequence[tuple[str, Expr, Expr]]) -> str:
@@ -253,6 +243,36 @@ def in_order(terms: dict[Term, dict[int, Any]]) -> dict[Term, dict[int, Any]]:
         return 0 not in terms[term], kind, not term.is_diagonal, len(str(term.operator)), str(term.operator)
 
     return {term: terms[term] for term in sorted(terms, key=key)}
+
+
+def dict_html(dictionary: Mapping[Any, Any]) -> str:
+    """Returns what `display_dict` shows: a table of operators and their coefficients, or a formula for each name."""
+    terms = {key: term_of(key) for key in dictionary}
+    if any(term is None for term in terms.values()):
+        content = "".join(f"<p>{math(key)} = {math(value)}</p>" for key, value in dictionary.items())
+        return page(f'<div class="wide">{content}</div>', plain_dict(dictionary))
+    rows = [
+        [math(key), f'<span class="soft">{term.description()}</span>', math(dictionary[key])]
+        for key, term in terms.items()
+        if term is not None
+    ]
+    title = f"{len(rows)} term{'s' if len(rows) != 1 else ''}"
+    return page(foldable(title, table(["Term", "What it does", "Coefficient"], rows)), plain_dict(dictionary))
+
+
+def plain_dict(dictionary: Mapping[Any, Any]) -> str:
+    """Returns the entries of a dictionary in LaTeX, one formula for each."""
+    return "\n".join(f"$${latex(key)} : {latex(value)}$$" for key, value in dictionary.items())
+
+
+def term_of(operator: Any) -> Term | None:
+    """Returns the term for a product of operators, or None for something else, such as a name."""
+    factors = Mul.make_args(sympify(operator))
+    finite = [factor for factor in factors if isinstance(factor, RDOperator)]
+    bosonic = [factor for factor in factors if isinstance(factor.as_base_exp()[0], BosonOp)]
+    if len(finite) + len(bosonic) < len(factors) and operator != 1:
+        return None
+    return Term(Mul(*finite), Mul(*bosonic), all(op.matrix.is_diagonal() for op in finite))
 
 
 def basis_html(basis: RDBasis) -> str:

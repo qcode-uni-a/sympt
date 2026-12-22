@@ -375,6 +375,7 @@ def test_display_dict(monkeypatch: pytest.MonkeyPatch) -> None:
     shown = []
     monkeypatch.setattr("sympt.utils.display", lambda math: shown.append(math.data))
     x = sp.Symbol("x")
+    # with the forms that the solver works with; test_display has the usual ones
     display_dict({x: x**2, Expression([group(sp.Matrix([[x]]), 1, 0, sp.S.One)]): 1})
     assert shown[0] == "x : x^{2}"
     assert len(shown) == 2
