@@ -1,5 +1,12 @@
 # SymPT: Symbolic Perturbation Theory
 
+[![PyPI](https://img.shields.io/pypi/v/sympt)](https://pypi.org/project/sympt/)
+[![Python](https://img.shields.io/pypi/pyversions/sympt)](https://pypi.org/project/sympt/)
+[![Tests](https://github.com/qcode-uni-a/sympt/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/qcode-uni-a/sympt/actions/workflows/tests.yml?query=branch%3Amain)
+[![Documentation](https://img.shields.io/badge/docs-online-blue)](https://qcode-uni-a.github.io/sympt/)
+[![Paper](https://img.shields.io/badge/arXiv-2412.10240-b31b1b)](https://arxiv.org/abs/2412.10240)
+[![License](https://img.shields.io/pypi/l/sympt)](https://github.com/qcode-uni-a/sympt/blob/main/LICENSE)
+
 **SymPT** is a Python package that derives effective Hamiltonians of quantum systems as formulas. It uses the Schrieffer–Wolff transformation and related methods, for spins and other finite systems, bosonic modes, and periodic drives.
 
 **[Documentation](https://qcode-uni-a.github.io/sympt/)** · [Getting started](https://qcode-uni-a.github.io/sympt/guide/getting_started.html) · [Examples](https://qcode-uni-a.github.io/sympt/examples.html) · [Reference](https://qcode-uni-a.github.io/sympt/reference.html) · [Paper](https://arxiv.org/abs/2412.10240)

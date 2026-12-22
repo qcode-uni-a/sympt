@@ -32,6 +32,7 @@ readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.12"
 
 [project.urls]
+Documentation = "https://qcode-uni-a.github.io/sympt/"
 Repository = "https://github.com/qcode-uni-a/sympt"
 
 [build-system]
