@@ -103,10 +103,9 @@ from sympt.classes import (
 from sympt.fractions import cancel
 from sympt.input_checks import (
     check_hermitian,
-    has_all_values,
     refuse_unknown_operators,
-    strong_mixings,
-    warn_of_strong_mixings,
+    strongest_coupling,
+    warn_of_strong_coupling,
 )
 from sympt.logging_config import setup_logger
 from sympt.number_form import MODES, NumberGroup, from_number_form, number_symbol, to_number_form
@@ -900,22 +899,6 @@ class EffectiveFrame:
         orders = get_perturbative_expression(expr, self.__structure, self.subspaces)
         return {order: to_number_form(expression) for order, expression in orders.items()}
 
-    def __as_text(self, expression: Expression) -> str:
-        """
-        Writes an operator for a message, in the default return form.
-
-        Parameters
-        ----------
-        expression : Expression
-            The operator, in the number form.
-
-        Returns
-        -------
-        str
-            The operator as text.
-        """
-        return str(self.__prepare_result(from_number_form(expression), self.__return_form))
-
     def __check_solved(self) -> int:
         """
         Checks that there is a result to read.
@@ -1175,15 +1158,7 @@ class EffectiveFrame:
             H0_expr = self.__Hs[0]
 
         # with the values, because a symbol that isn't declared as real may have a real one
-        if method == "SW":
-            check_hermitian("H", self.__Hs, self.__as_text)
-            check_hermitian("The perturbation V", self.__Vs, self.__as_text)
-        else:
-            orders = {k: self.__Hs[k] + self.__Vs.get(k, Expression()) for k in self.__Hs}
-            check_hermitian("The Hamiltonian", orders, self.__as_text)
-        self.__compare_with_gaps = self.symbol_values is not None and has_all_values(
-            [*self.__Hs.values(), *self.__Vs.values()]
-        )
+        check_hermitian(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()))
 
         # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P and the result
         self.__Up: dict[int, Any] = {0: Expression()}
@@ -1284,7 +1259,7 @@ class EffectiveFrame:
         Ps = get_P_generator(self.__Hs, self.__Vs, self.__Ws, self.__Etas, self.__Ps)
         W_delta = get_w_delta(H0_expr)
         get_W = get_W_generator(self.__Ws, self.__Etas)
-        mixings = []
+        strongest = 0.0, ""
 
         for order in progress(
             range(1, max_order + 1), desc="Computing the effective Hamiltonian", disable=not self.verbose
@@ -1334,8 +1309,8 @@ class EffectiveFrame:
                 P_to_remove,
                 correct_denominator=self.__do_time_dependent and not self.__is_frequency_perturbative,
             )
-            if self.__compare_with_gaps:
-                mixings += strong_mixings(self.__Etas[order], order)
+            if self.symbol_values:
+                strongest = max(strongest, strongest_coupling(self.__Etas[order]))
             self.__Ws[order] = [W_t.simplify() for W_t in get_W(order)]
             W_to_remove, W_to_keep = self.__Ws[order]
             self.__Up[order] = W_to_remove + W_to_keep + self.__Etas[order]
@@ -1352,7 +1327,7 @@ class EffectiveFrame:
                         self.__Ps[order][1],
                     )
 
-        warn_of_strong_mixings(mixings, self.__do_time_dependent)
+        warn_of_strong_coupling(*strongest)
 
     def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
         """

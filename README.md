@@ -14,7 +14,6 @@ This document provides comprehensive guidance on using SymPT, detailing its key 
 4. [Usage](#usage)
    - [Basic Workflow](#basic-workflow)
    - [Examples](#examples)
-   - [Checks](#checks)
 5. [Core Classes](#core-classes)
    - [RDSymbol](#rdsymbol)
    - [RDBasis](#rdbasis)
@@ -171,14 +170,6 @@ display(H_eff, sx_eff)
 - any other operator (`rotate`): O_eff = U O U†
 
 So `rotate(H)` is not the effective Hamiltonian of a driven system. Without a drive, the two are the same.
-
-### Checks
-
-SymPT stops, or warns, if the input would give a wrong result:
-
-- **Unknown operators:** only `BosonOp` and the operators of an `RDBasis` are supported. Others, such as sympy's `FermionOp` or `SigmaX`, raise an error.
-- **Not Hermitian:** a coupling without its Hermitian conjugate raises an error. If only `real=True` is missing for a symbol, there is a warning.
-- **Too strong couplings:** if all symbols have a value in `symbol_values`, a coupling of more than 0.1 times the energy gap between its states gives a warning, also in higher orders, such as a resonance of three photons. Only states with few bosons are checked: couplings grow with the number of bosons.
 
 ---
 
