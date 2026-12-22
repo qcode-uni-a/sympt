@@ -1,0 +1,50 @@
+# Runs the benchmarks for a pull request and for the branch it goes into, one after the other on
+# the same machine. `benchmarks-comment.yml` posts the comparison on the pull request.
+
+name: Benchmarks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmarks:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: "3.15"
+        activate-environment: true
+    # what is checked out is the pull request merged into its base: the first parent is the base
+    # (`pull_request.base.sha` can be older)
+    - name: Before
+      run: |
+        git worktree add ../base HEAD^1
+        uv pip install ../base --group benchmark || uv pip install ../base pytest pytest-benchmark
+        # a benchmark of something new fails here: it is shown as new
+        pytest benchmarks -q --benchmark-save=before --benchmark-storage="$PWD/results" || true
+    - name: After
+      run: |
+        uv pip install . --reinstall-package sympt
+        pytest benchmarks -q --benchmark-save=after --benchmark-storage="$PWD/results"
+    - name: Compare
+      env:
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        python benchmarks/compare.py results >> "$GITHUB_STEP_SUMMARY"
+        echo "$PR" > results/pull_request
+    - uses: actions/upload-artifact@v7
+      with:
+        name: benchmark-results
+        path: results
