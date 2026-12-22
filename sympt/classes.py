@@ -723,13 +723,11 @@ class Expression:
         expr : ndarray, optional
             The terms, as a NumPy object array of `MulGroup` objects; zeros are dropped. Default is an empty array.
         """
-        self.expr = np_empty(0, dtype=object) if expr is None else expr
-        self.expr = self.expr[self.expr != 0]
-        self.is_time_dependent = (
-            False
-            if expr is None
-            else np_any(np_vectorize(lambda x: x.is_time_dependent, otypes=[np_ndarray])(self.expr))
-        )
+        # everything that is not a MulGroup is a zero (comparing each term with 0 took up to half of the solving time)
+        groups = [] if expr is None else [group for group in expr if isinstance(group, MulGroup)]
+        self.expr = np_empty(len(groups), dtype=object)
+        self.expr[:] = groups
+        self.is_time_dependent = any(group.is_time_dependent for group in groups)
 
     def __add__(self, other):
         """
@@ -774,41 +772,34 @@ class Expression:
             A simplified Expression object, or a dictionary mapping ``(tuple(inf), tuple(delta))`` to the summed
             `fn` matrix if `return_dict` is True. An empty expression always gives an empty Expression.
         """
-        mul_groups = self.expr  # Get the multiplicative groups from the expression.
-        # If there are no multiplicative groups, return an empty expression.
-        if not np_any(mul_groups):
+        if len(self.expr) == 0:
             return Expression()
 
-        # Extract the infinite parts of each multiplicative group.
-        inf_part = np_vectorize(lambda x: x.inf, otypes=[object])(mul_groups)
-        # Extract the function parts of each multiplicative group.
-        fn_part = np_vectorize(lambda x: x.fn)(mul_groups)
-        # Extract the delta values of each multiplicative group.
-        deltas = np_vectorize(lambda x: x.delta, otypes=[np_ndarray])(mul_groups)
+        # The groups with the same infinite part and deltas, to be added up.
+        merged = {}
+        for group in self.expr:
+            merged.setdefault((tuple(group.inf), tuple(group.delta)), []).append(group)
 
-        # Get the number operators from the first multiplicative group.
-        Ns = mul_groups[0].Ns
-
-        # The functions of the groups with the same infinite part and deltas, to be added up.
-        groups = {}
-        for fn, inf, delta in zip(fn_part, inf_part, deltas):
-            groups.setdefault((tuple(inf), tuple(delta)), []).append(fn)
         # Each element is added up once: adding the matrices one by one rebuilt the growing sums every time
         # (quadratic in the number of terms). The result is the same.
-        result_dict = {
-            key: fns[0]
-            if len(fns) == 1
-            else Matrix(fns[0].rows, fns[0].cols, lambda i, j: Add(*[fn[i, j] for fn in fns]))
-            for key, fns in groups.items()
-        }
+        result_dict = {}
+        for key, groups in merged.items():
+            fn = groups[0].fn
+            if len(groups) > 1:
+                elements = zip(*[group.fn.flat() for group in groups])
+                fn = Matrix(fn.rows, fn.cols, [Add(*[e for e in element if e is not S.Zero]) for element in elements])
+            result_dict[key] = fn
 
-        # If the return_dict flag is set, return the dictionary of simplified groups.
         if return_dict:
             # Return the dictionary of simplified groups.
             return result_dict
 
+        Ns = self.expr[0].Ns
         return Expression(
-            np_array([MulGroup(fn, np_array(inf), np_array(delta), Ns) for (inf, delta), fn in result_dict.items()])
+            [
+                MulGroup(fn, np_array(inf), np_array(delta), Ns, any(g.is_time_dependent for g in merged[inf, delta]))
+                for (inf, delta), fn in result_dict.items()
+            ]
         )
 
     def subs(self, substitutions):
@@ -1003,7 +994,7 @@ class MulGroup(Expr):
         """
         return self.args[3]
 
-    def __new__(cls, fn, inf=[1], delta=[0], Ns=np_ndarray):
+    def __new__(cls, fn, inf=[1], delta=[0], Ns=np_ndarray, time_dependent=None):
         """
         Parameters
         ----------
@@ -1017,23 +1008,35 @@ class MulGroup(Expr):
         Ns : ndarray, optional
             A NumPy array representing the number operators for each bosonic subspace. Default is the class
             `numpy.ndarray` itself (not an array).
+        time_dependent : bool, optional
+            False if `fn` is known not to contain the time `t`, such as a product of groups without it. Default is
+            None: `fn` is searched for it (which took up to half of the solving time when done for every group).
 
         Returns
         -------
         MulGroup or Zero
             A new `MulGroup` object, or ``S.Zero`` if `fn` or `inf` is zero or empty.
         """
-        if not np_any(fn) or not np_any(inf):
+        # (looping is faster than np_any, which first turns the matrix into an array)
+        if not any(map(bool, fn if isinstance(fn, MutableDenseMatrix) else [fn])) or not any(map(bool, inf)):
             return S.Zero
         if not isinstance(fn, MutableDenseMatrix):
             fn = MutableDenseMatrix([fn])
         obj = Expr.__new__(cls, fn, inf, delta, Ns)
-        obj.is_time_dependent = fn.has(t)
+        obj.is_time_dependent = time_dependent is not False and fn.has(t)
+        obj._fn_has_bosons = None
 
         return obj
 
+    @property
+    def fn_has_bosons(self):
+        """Whether `fn` contains number operators, looked up once."""
+        if self._fn_has_bosons is None:
+            self._fn_has_bosons = self.fn.has(BosonOp)
+        return self._fn_has_bosons
+
     def __neg__(self):
-        return MulGroup(-self.fn, self.inf, self.delta, self.Ns)
+        return MulGroup(-self.fn, self.inf, self.delta, self.Ns, self.is_time_dependent)
 
     def __add__(self, other):
         """
@@ -1084,14 +1087,15 @@ class MulGroup(Expr):
             # Multiply the infinite parts of the groups.
             mul_inf = self.inf * other.inf
             # Create a dictionary for replacing the number operators with the shifted values.
-            if other.fn.has(BosonOp):
+            if other.fn_has_bosons:
                 subs_dict = dict(zip(self.Ns, nsimplify(self.Ns - self.delta)))
                 # For small expressions and a single number operator, `subs` is faster than `replace` with
                 # wildcards; still to test whether `replace` is faster for big expressions.
                 mul_fn = self.fn * other.fn.subs(subs_dict)
             else:
                 mul_fn = self.fn * other.fn
-            return MulGroup(mul_fn, mul_inf, self.delta + other.delta, self.Ns)
+            time_dependent = self.is_time_dependent or other.is_time_dependent
+            return MulGroup(mul_fn, mul_inf, self.delta + other.delta, self.Ns, time_dependent)
         if isinstance(other, Expression):
             # term by term: `self * other.expr` would take the whole array for a scalar factor
             return Expression(np_array([self * term for term in other.expr], dtype=object))
@@ -1134,13 +1138,13 @@ class MulGroup(Expr):
         # sympify: Dagger leaves a Python int unevaluated (Dagger(1)), which then counts as an operator of its own
         new_inf = np_vectorize(lambda x: Dagger(sympify(x)), otypes=[object])(self.inf)
         new_delta = -self.delta
-        if self.fn.has(BosonOp):
+        if self.fn_has_bosons:
             subs_dict = dict(zip(self.Ns, nsimplify(self.Ns - new_delta)))
             new_fn = self.fn.T.applyfunc(Dagger).subs(subs_dict)
         else:
             new_fn = self.fn.T.applyfunc(Dagger)
 
-        return MulGroup(new_fn, new_inf, new_delta, self.Ns)
+        return MulGroup(new_fn, new_inf, new_delta, self.Ns, self.is_time_dependent)
 
     def subs(self, substitutions):
         """

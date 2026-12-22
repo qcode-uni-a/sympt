@@ -44,23 +44,38 @@ See `dependencies` in pyproject.toml.
 """
 
 # Standard library imports
+from functools import lru_cache
 from itertools import product
+from math import comb, factorial
 from typing import Union
 
 # Third-party imports
 from IPython.display import Math, display
 from multimethod import multimethod
 from numpy import all as np_all
-from numpy import any as np_any
 from numpy import array as np_array
 from numpy import block as np_block
 from numpy import logical_not as np_logical_not
-from numpy import ndarray as np_ndarray
 from numpy import nonzero as np_nonzero
 from numpy import ones as np_ones
-from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
-from sympy import Add, Dummy, Expr, ImmutableDenseMatrix, Matrix, Mul, Pow, Symbol, conjugate, cos, exp, latex, sin
+from sympy import (
+    Add,
+    Dummy,
+    Expr,
+    ImmutableDenseMatrix,
+    Matrix,
+    Mul,
+    Pow,
+    S,
+    Symbol,
+    conjugate,
+    cos,
+    exp,
+    latex,
+    sin,
+    sympify,
+)
 from sympy import diag as sp_diag
 from sympy import factor_terms as sp_factor_terms
 from sympy.core.numbers import Float, Half, ImaginaryUnit, Integer, One, Pi, Rational
@@ -623,6 +638,104 @@ def domain_expansion(term: dict, structure={}, subspaces=None):
 """
 
 
+def is_normal_ordering(rules):
+    """
+    Checks whether substitutions are exactly the commutation relations ``a * Dagger(a) -> Dagger(a) * a + 1``.
+
+    Parameters
+    ----------
+    rules : tuple
+        The substitutions, as pairs ``(old, new)``.
+
+    Returns
+    -------
+    bool
+        True if they are.
+    """
+    for old, new in rules:
+        factors = old.args if isinstance(old, Mul) else ()
+        if len(factors) != 2 or not isinstance(factors[0], BosonOp) or not factors[0].is_annihilation:
+            return False
+        if factors[1] != Dagger(factors[0]) or new != Dagger(factors[0]) * factors[0] + 1:
+            return False
+    return True
+
+
+def normal_ordered(operator):
+    """
+    Writes a product of the bosonic operators of one mode as a sum of ``Dagger(a)**p * a**q``.
+
+    Uses ``a**m * Dagger(a)**n = sum_k k! C(m, k) C(n, k) Dagger(a)**(n - k) * a**(m - k)`` factor by factor.
+
+    Parameters
+    ----------
+    operator : Expr
+        A product of powers of ``a`` and ``Dagger(a)``.
+
+    Returns
+    -------
+    Expr or None
+        The sum, or None if the expression is anything else (a sum, or operators of several modes).
+    """
+    a = None
+    terms = {(0, 0): 1}  # {(p, q): coefficient} of Dagger(a)**p * a**q
+    prefactor = 1
+    for factor in operator.as_ordered_factors():
+        if not factor.has(BosonOp):
+            prefactor *= factor
+            continue
+        base, n = factor.as_base_exp()
+        if not isinstance(base, BosonOp) or not (n.is_Integer and n > 0) or (a is not None and base.name != a.name):
+            return None
+        a, n = BosonOp(base.name), int(n)
+        ordered = {}
+        for (p, q), coeff in terms.items():
+            if base.is_annihilation:
+                ordered[p, q + n] = ordered.get((p, q + n), 0) + coeff
+                continue
+            for k in range(min(q, n) + 1):
+                key = (p + n - k, q - k)
+                ordered[key] = ordered.get(key, 0) + coeff * factorial(k) * comb(q, k) * comb(n, k)
+        terms = ordered
+    if a is None:
+        return operator
+    return Add(*[prefactor * coeff * Dagger(a) ** p * a**q for (p, q), coeff in terms.items()])
+
+
+@lru_cache(maxsize=2**14)
+def substituted_terms(operator, rules):
+    """
+    Applies substitutions to one entry of an infinite part, until it no longer changes, and splits it into terms.
+
+    The same few products of operators come up again and again, so the results are cached.
+
+    Parameters
+    ----------
+    operator : Expr
+        The bosonic operators of one mode.
+    rules : tuple
+        The substitutions, as pairs ``(old, new)``.
+
+    Returns
+    -------
+    tuple
+        The terms, as pairs of a numerical coefficient and the operators.
+    """
+    if not operator.has(BosonOp):
+        return ((S.One, operator),)
+    result = None
+    if is_normal_ordering(rules):
+        modes = {op.name for old, _ in rules for op in old.atoms(BosonOp)}
+        if not {op.name for op in operator.atoms(BosonOp)} <= modes:
+            return tuple(term.as_coeff_Mul() for term in operator.as_ordered_terms())
+        result = normal_ordered(operator)
+    if result is None:
+        result = operator.subs(rules).expand()
+        while result != operator:  # a substitution can create new matches for the others
+            operator, result = result, result.subs(rules).expand()
+    return tuple(term.as_coeff_Mul() for term in result.as_ordered_terms())
+
+
 def apply_substitutions(expr: Expression, subs: dict):
     """
     Applies substitutions to the infinite (bosonic) part of each MulGroup of an expression.
@@ -645,50 +758,17 @@ def apply_substitutions(expr: Expression, subs: dict):
         A new expression after applying the substitutions.
     """
 
-    mul_groups = expr.expr
-    result = Expression()
-    for group in mul_groups:  # Iterate over the MulGroups in the expression
-        inf = group.inf  # Get the infinite part of the MulGroup
-        fn = group.fn  # Get the function of the MulGroup
-        delta = group.delta  # Get the boson count of the MulGroup
-        # Apply the substitutions to the infinite part
-        inf_new = np_vectorize(
-            lambda x: x.subs(subs).expand() if isinstance(x, Expr) else x,
-            otypes=[object],
-        )(inf)
+    rules = tuple(subs.items())
+    groups = []
+    for group in expr.expr:
+        # the terms of each entry of the infinite part, and every combination of one term per entry
+        for combination in product(*[substituted_terms(sympify(x), rules) for x in group.inf]):
+            coeff = Mul(*[coeff for coeff, _ in combination])
+            inf = np_array([term for _, term in combination], dtype=object)
+            fn = group.fn if coeff == 1 else group.fn * coeff
+            groups.append(MulGroup(fn, inf, group.delta, group.Ns, group.is_time_dependent))
 
-        # A substitution can create new matches for the others, so repeat until nothing changes
-        while np_any(inf_new != inf):
-            # Can we optimize this?
-            inf = inf_new
-            inf_new = np_vectorize(
-                lambda x: x.subs(subs).expand() if isinstance(x, Expr) else x,
-                otypes=[object],
-            )(inf)
-
-        # Get the terms of each entry of the infinite part
-        inf_terms = np_vectorize(
-            lambda x: x.as_ordered_terms() if isinstance(x, Expr) else [x],
-            otypes=[np_ndarray],
-        )(inf)
-        # Every combination of one term per entry
-        product_terms = product(*inf_terms)
-
-        for new_inf in product_terms:
-            # Split each entry into its numerical coefficient and the rest
-            coeff_inf_array = np_vectorize(
-                lambda x: list(x.as_coeff_Mul()) if isinstance(x, Expr) else [x, 1],
-                otypes=[object],
-            )(new_inf)
-            # Get the coefficient of the infinite part
-            coeff = Mul(*[coeff for coeff, _ in coeff_inf_array])
-            # Get the term of the infinite part
-            inf = np_array([term for _, term in coeff_inf_array])
-
-            # Add the new MulGroup to the result
-            result += MulGroup(fn * coeff, inf, delta, group.Ns)
-
-    return result
+    return Expression(np_array(groups, dtype=object))
 
 
 def apply_substituitions(expr: Expression, subs: dict):
