@@ -93,6 +93,7 @@ from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.compat import warn_renamed
+from sympt.shared_parts import contains
 from sympt.shorten import current_shortener
 
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
@@ -1052,7 +1053,7 @@ class MulGroup(Expr):
         delta = np_array(delta) if isinstance(delta, list) else delta
         Ns = np_empty(0, dtype=object) if Ns is None else Ns
         obj = Expr.__new__(cls, fn, inf, delta, Ns)  # ty: ignore[invalid-argument-type]  (arrays as arguments)
-        obj.is_time_dependent = time_dependent is not False and fn.has(t)
+        obj.is_time_dependent = time_dependent is not False and contains(fn, frozenset([t]))
         obj._fn_has_bosons = None
 
         return obj

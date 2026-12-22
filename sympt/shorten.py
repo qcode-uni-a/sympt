@@ -13,28 +13,40 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from fractions import Fraction
-from math import prod
+from math import inf
 from typing import Any
 
 from sympy import Add, Dummy, Expr, Mul, Pow, Rational, S
 from sympy.physics.quantum import Dagger
 from sympy.physics.quantum.boson import BosonOp
 
-# A product: the integer powers of symbols and sums, as pairs of the number of the factor in `Shortener.factors` and the
-# exponent, sorted; and the number of what is left (roots, exponentials, I, functions) in `Shortener.others`.
-type Product = tuple[tuple[tuple[int, int], ...], int]
+# The powers of symbols and sums in a product, as pairs of the number of the base in `Shortener.factors` and the exponent,
+# sorted.
+type Powers = tuple[tuple[int, int | Fraction], ...]
+# A product: its powers, and the number of what is left (roots of numbers, exponentials, I, functions) in
+# `Shortener.others`.
+type Product = tuple[Powers, int]
 # A sum of products with their coefficients. Zero is the empty sum.
 type Sum = dict[Product, Fraction]
 
-# Elements that have more terms than this along the way stay as they are.
-MAX_TERMS = 3000
+# Sums with more terms than this are not worked out.
+MAX_TERMS = 50_000
 
-# The number of terms that may be worked out in vain before anything has been gained: a fraction of a second.
-BUDGET = 2000
+# The number of products that may be worked out in vain before anything has been gained: a fraction of a second.
+BUDGET = 30_000
+
+# How much work, in products, one argument (see `Shortener.cost`) is: what may always be spent on trying, and what is earned
+# for each one saved, which is used in several operations. The speed hardly depends on these numbers.
+OPERATION = 1
+USES = 5
 
 
 class NotShortened(Exception):
     """The expression is too long when multiplied out, not exact, or not a function of number operators."""
+
+
+class OutOfBudget(NotShortened):
+    """Multiplying the expression out would take more work than has been earned so far."""
 
 
 class Shortener:
@@ -57,16 +69,16 @@ class Shortener:
         self.other_numbers: dict[Any, int] = {S.One: 0}
         self.multiplied: dict[tuple[int, int], tuple[Product, Fraction]] = {}
         self.sums: dict[Any, Sum | None] = {}
-        self.sizes: dict[Any, int] = {}
         self.built: dict[Product, Any] = {}
-        self.bounds: dict[Any, int] = {}
         self.symbols = dict(symbols or {})  # {number operator: the symbol that stands for it}
         self.shortened: dict[Any, Any] = {}
         self.budget = BUDGET
+        self.work = 0  # the number of products worked out so far
+        self.allowed: float = inf
 
     def shorten(self, expr: Expr) -> Expr:
         """
-        Returns the expression multiplied out if that makes it shorter, otherwise the expression itself.
+        Returns the expression multiplied out if that is cheaper to work with, otherwise the expression itself.
 
         Parameters
         ----------
@@ -76,7 +88,7 @@ class Shortener:
         Returns
         -------
         Expr
-            An equal expression, not longer than `expr`.
+            An equal expression.
         """
         if not expr.args:
             return expr
@@ -88,59 +100,49 @@ class Shortener:
 
     def try_to_shorten(self, expr: Expr) -> Expr:
         """
-        The work of `shorten`, as long as there is a budget for it.
+        The work of `shorten`.
 
-        Whether it pays off depends on the problem: in some, most of every element cancels, in others nothing does. So an
-        attempt has to be paid for with the number of terms to work out, and what an expression gets shorter is earned:
-        the work that is wasted stays in proportion to what is gained.
+        What an operation on an expression costs is the number of arguments of its different parts (see `shared_parts`). So
+        it is replaced if they are fewer when it is multiplied out. Whether they are depends on the problem: in some, most
+        of every element cancels, in others nothing does. The work to find out is paid from a budget, and what is saved is
+        earned: what is spent in vain stays in proportion to what is gained. As much as one operation on the expression
+        costs is always allowed.
         """
-        cost = self.most_terms(expr)
-        if cost > self.budget:
-            return expr
-        self.budget -= cost
+        before = self.cost(expr)
+        start, self.allowed = self.work, self.work + max(self.budget, OPERATION * before)
         try:
             terms = self.sum(self.commuting(expr))
         except NotShortened:
             return expr
-        if self.size_of(terms) >= self.size(expr):  # before building it, which takes longest
+        finally:
+            self.budget = max(self.budget - (self.work - start), 0)
+            self.allowed = inf
+        saved = before - self.cost_of(terms)
+        if saved <= 0:
             return expr
-        result = self.expression(terms)
-        gain = self.size(expr) - self.size(result)
-        if gain <= 0:
-            return expr
-        self.budget += cost + gain
-        return result
+        self.budget += USES * OPERATION * saved
+        return self.expression(terms)
 
-    def most_terms(self, expr: Any) -> int:
-        """The number of terms of an expression when it is multiplied out, if nothing cancels."""
-        terms = self.bounds.get(expr)
-        if terms is None:
-            if isinstance(expr, Add):
-                terms = sum(self.most_terms(arg) for arg in expr.args)
-            elif isinstance(expr, Mul):
-                terms = prod(self.most_terms(arg) for arg in expr.args)
-            elif isinstance(expr, Pow) and expr.exp.is_Integer and expr.exp > 0:
-                terms = self.most_terms(expr.base) ** int(expr.exp)
-            else:
-                terms = 1
-            self.bounds[expr] = terms
-        return terms
+    def cost(self, expr: Any) -> int:
+        """What an operation on an expression costs: the number of arguments of all its different parts."""
+        seen = set()
+        rest = [expr]
+        cost = 0
+        while rest:
+            part = rest.pop()
+            if part.args and part not in seen:
+                seen.add(part)
+                cost += len(part.args)
+                rest.extend(part.args)
+        return cost
 
-    def size(self, expr: Any) -> int:
-        """The number of nodes of an expression."""
-        size = self.sizes.get(expr)
-        if size is None:
-            size = self.sizes[expr] = 1 + sum(self.size(arg) for arg in expr.args)
-        return size
-
-    def size_of(self, terms: Sum) -> int:
-        """The number of nodes that a sum of products has as an expression."""
-        total = 1
-        for (powers, other), coeff in terms.items():
-            total += 1 + (coeff != 1) + (self.size(self.others[other]) if other else 0)
-            for number, exponent in powers:
-                total += self.size(self.factors[number]) + (2 if exponent != 1 else 0)
-        return total
+    def cost_of(self, terms: Sum) -> int:
+        """What an operation on a sum of products costs when it is an expression."""
+        others = {other for _, other in terms if other}
+        powers = {power for product, _ in terms for power in product}
+        inside = [self.others[other] for other in others] + [self.factors[number] for number in {n for n, _ in powers}]
+        cost = len(terms) + sum(2 for _, exponent in powers if exponent != 1) + sum(self.cost(e) for e in inside)
+        return cost + sum(len(product) + (other != 0) + (coeff != 1) for (product, other), coeff in terms.items())
 
     def commuting(self, expr: Any) -> Any:
         """
@@ -180,6 +182,8 @@ class Shortener:
         if expr not in self.sums:
             try:
                 self.sums[expr] = self.multiply_out(expr)
+            except OutOfBudget:
+                raise
             except NotShortened:
                 self.sums[expr] = None
         result = self.sums[expr]
@@ -205,9 +209,9 @@ class Shortener:
             return {((), 0): fraction(expr)} if expr else {}
         else:
             base, exponent = (expr.base, expr.exp) if isinstance(expr, Pow) else (expr, S.One)
-            if exponent.is_Integer and (base.is_Symbol or isinstance(base, Add)):
+            if exponent.is_Rational and (base.is_Symbol or isinstance(base, Add)):
                 number = numbered(base, self.factors, self.factor_numbers)
-                return {(((number, int(exponent)),), 0): Fraction(1)}
+                return {(((number, whole(fraction(exponent))),), 0): Fraction(1)}
             coeff, other = expr.as_coeff_Mul()
             return {((), numbered(other, self.others, self.other_numbers)): fraction(coeff)}
         result[(), 0] = Fraction(1)
@@ -217,8 +221,9 @@ class Shortener:
 
     def multiply(self, left: Sum, right: Sum) -> Sum:
         """Returns the product of two sums."""
-        if len(left) * len(right) > 50 * MAX_TERMS:
-            raise NotShortened
+        self.work += len(left) * len(right)
+        if self.work > self.allowed:
+            raise OutOfBudget
         if len(right) == 1 and ((), 0) in right:
             left, right = right, left
         if len(left) == 1 and ((), 0) in left:
@@ -247,12 +252,12 @@ class Shortener:
         known = self.multiplied.get((left, right))
         if known is None:
             coeff, product = Mul(self.others[left], self.others[right]).as_coeff_Mul()
-            powers: list[tuple[int, int]] = []
+            powers: list[tuple[int, int | Fraction]] = []
             rest = []
             for factor in Mul.make_args(product):
                 base, exponent = factor.as_base_exp()
-                if exponent.is_Integer and (base.is_Symbol or isinstance(base, Add)):
-                    powers.append((numbered(base, self.factors, self.factor_numbers), int(exponent)))
+                if exponent.is_Rational and (base.is_Symbol or isinstance(base, Add)):
+                    powers.append((numbered(base, self.factors, self.factor_numbers), whole(fraction(exponent))))
                 else:
                     rest.append(factor)
             other = numbered(Mul(*rest), self.others, self.other_numbers)
@@ -268,7 +273,7 @@ class Shortener:
         term = self.built.get(product)
         if term is None:
             powers, other = product
-            factors = [self.factors[number] ** exponent for number, exponent in powers]
+            factors = [self.factors[n] ** Rational(k.numerator, k.denominator) for n, k in powers]
             term = self.built[product] = Mul(*factors, self.others[other])
         return term if coeff == 1 else Mul(Rational(coeff.numerator, coeff.denominator), *Mul.make_args(term))
 
@@ -312,7 +317,12 @@ def numbered(expr: Any, known: list[Any], numbers: dict[Any, int]) -> int:
     return number
 
 
-def add_exponents(left: tuple[tuple[int, int], ...], right: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
+def whole(number: int | Fraction) -> int | Fraction:
+    """Returns a whole number as an int."""
+    return number if isinstance(number, int) or number.denominator != 1 else number.numerator
+
+
+def add_exponents(left: Powers, right: Powers) -> Powers:
     """Returns the product of two products of powers."""
     if not left or not right:
         return left or right
@@ -320,7 +330,7 @@ def add_exponents(left: tuple[tuple[int, int], ...], right: tuple[tuple[int, int
     for number, exponent in right:
         total = powers.get(number, 0) + exponent
         if total:
-            powers[number] = total
+            powers[number] = whole(total)
         else:
             del powers[number]
     return tuple(sorted(powers.items()))

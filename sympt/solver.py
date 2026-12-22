@@ -103,6 +103,7 @@ from sympt.classes import (
 from sympt.fractions import cancel
 from sympt.logging_config import setup_logger
 from sympt.number_form import MODES, NumberGroup, from_number_form, number_symbol, to_number_form
+from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
     P,
@@ -214,6 +215,34 @@ def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
     if value.has(S.ComplexInfinity, S.NaN):
         value = together(element).cancel().xreplace(occupations)
     return value
+
+
+def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
+    """
+    Writes a matrix with the operators of a basis.
+
+    Parameters
+    ----------
+    matrix : Matrix
+        The matrix.
+    basis : RDCompositeBasis
+        The basis.
+
+    Returns
+    -------
+    Expr
+        The sum of the operators times their coefficients, each one reduced fraction.
+    """
+    if not all(element.is_commutative for element in matrix.todok().values()):
+        # functions of number operators: products of them become part of the operators
+        return sp_Add(*[cancel(v) * k for k, v in group_by_operators(basis.project(matrix)).items()])
+    norms = basis.basis_lin_alg_norm
+    terms = []
+    for i, (operator, element) in enumerate(zip(basis.basis, basis.basis_matrices, strict=True)):
+        # tr(B^dagger M) / tr(B^dagger B)
+        products = [value.conjugate() * matrix[index] for index, value in sp_Matrix(element).todok().items()]
+        terms.append(cancel(sp_Add(*products) / (norms if isinstance(norms, int) else norms[i])) * operator)
+    return sp_Add(*terms)
 
 
 def terms_of(element: Expr) -> Sequence[Any]:
@@ -555,9 +584,32 @@ def get_w_delta(H0_expr: Expression) -> memoized:
     return memoized(w_delta)
 
 
-def merged_commutator(A: Expression, B: Expression) -> Expression:
-    """Returns [A, B] with its groups merged; only the sum of all terms of an order is shortened."""
-    return (A * B - B * A).simplify(shorten=False)
+type Parts = tuple[Expression, Expression]  # the part to remove and the part to keep
+
+
+def merged(expression: Expression) -> Expression:
+    """Adds up the groups of an expression that belong together, without shortening them."""
+    return expression.simplify(shorten=False)
+
+
+def multiply_parts(left: Parts, right: Parts) -> Parts:
+    """
+    Returns the product of two operators that are split in a part to remove and a part to keep.
+
+    The product of two parts of the same kind is to keep, that of two different kinds is to remove.
+    """
+    (left_R, left_K), (right_R, right_K) = left, right
+    return merged(left_K * right_R + left_R * right_K), merged(left_K * right_K + left_R * right_R)
+
+
+def commute_parts(H: Parts, X: Parts, sign: int) -> Parts:
+    """
+    Returns the commutator [H, X] of a Hermitian operator with one that is Hermitian (sign 1) or anti-Hermitian (sign -1).
+
+    It needs only one product: X H = (H X)^dagger, up to the sign.
+    """
+    remove, keep = (merged(part - sign * part.dagger()) for part in multiply_parts(H, X))
+    return remove, keep
 
 
 def get_P_generator(
@@ -595,83 +647,55 @@ def get_P_generator(
     memoized
         A function `P(order)` returning the pair (P_to_remove, P_to_keep) of Expressions for that order.
     """
-    # Hs contains only the B(H) terms (the parts to keep)
-    # Vs contains only the B_(H) terms (the parts to remove)
+    nothing = Expression()
 
-    @memoized
-    def W(i: int, j: int) -> tuple[Expression, Expression]:
-        if i not in Hs_memory and i not in Vs_memory:
-            return Expression(), Expression()
-        W_to_remove, W_to_keep = Ws_memory[j]
+    def H(i: int) -> Parts:
+        return Vs_memory.get(i, nothing), Hs_memory.get(i, nothing)
 
-        Wij_to_keep = merged_commutator(Vs_memory.get(i, Expression()), W_to_remove) + merged_commutator(
-            Hs_memory.get(i, Expression()), W_to_keep
-        )
-
-        Wij_to_remove = merged_commutator(Vs_memory.get(i, Expression()), W_to_keep) + merged_commutator(
-            Hs_memory.get(i, Expression()), W_to_remove
-        )
-
-        return Wij_to_remove, Wij_to_keep
-
-    @memoized
-    def E(i: int, j: int) -> tuple[Expression, Expression]:
-        if i == 0:
-            return Ps_memory[j][0], Expression()
-        if i not in Hs_memory and i not in Vs_memory:
-            return Expression(), Expression()
-
-        Eij_to_keep = merged_commutator(Vs_memory.get(i, Expression()), Etas_memory[j])
-        Eij_to_remove = merged_commutator(Hs_memory.get(i, Expression()), Etas_memory[j])
-
-        return Eij_to_remove, Eij_to_keep
-
-    @memoized
-    def WE_we(i: int, j: int, k: int) -> tuple[Expression, Expression]:
-        W_to_remove, W_to_keep = W(j, i)
-        E_to_remove, E_to_keep = E(j, i)
-
-        Wk_to_remove, Wk_to_keep = Ws_memory[k]
-
-        # Ww = (Wk + WR) (wk + wR)
-        term_to_keep = W_to_keep * Wk_to_keep + W_to_remove * Wk_to_remove
-        term_to_remove = W_to_keep * Wk_to_remove + W_to_remove * Wk_to_keep
-        # -W eta = - (Wk + WR) eta
-        term_to_keep = term_to_keep - W_to_remove * Etas_memory[k]
-        term_to_remove = term_to_remove - W_to_keep * Etas_memory[k]
-        # Ew = (Ek + ER) (wk + wR)
-        term_to_keep = term_to_keep + E_to_keep * Wk_to_keep + E_to_remove * Wk_to_remove
-        term_to_remove = term_to_remove + E_to_keep * Wk_to_remove + E_to_remove * Wk_to_keep
-        # -E eta = - (Ek + ER) eta
-        term_to_keep = term_to_keep - E_to_remove * Etas_memory[k]
-        term_to_remove = term_to_remove - E_to_keep * Etas_memory[k]
-
-        term_to_keep = term_to_keep + term_to_keep.dagger()
-        term_to_remove = term_to_remove + term_to_remove.dagger()
-
-        # term = (W(j, i) + E(j, i))  * (Ws_memory[k] - Etas_memory[k])
-        # term = term + term.dagger()
-        return term_to_remove, term_to_keep
-
-    def P_uu_vv_delta(order: int) -> tuple[Expression, Expression]:
-
-        # what is subtracted from the Hamiltonian is added up first: every sign or factor in between would be multiplied
-        # into all the terms
-        E_to_remove, E_to_keep = Expression(), Expression()
+    def commutators(order: int, X_of: Callable[[int], Parts], sign: int) -> Parts:
+        """The terms of [H, X] of an order without those of H_0."""
+        remove, keep = nothing, nothing
         for i, j in T(order, 2):
-            Eij_to_remove, Eij_to_keep = E(i, j)
-            E_to_remove, E_to_keep = E_to_remove + Eij_to_remove, E_to_keep + Eij_to_keep
+            if i in Hs_memory or i in Vs_memory:
+                part_to_remove, part_to_keep = commute_parts(H(i), X_of(j), sign)
+                remove, keep = remove + part_to_remove, keep + part_to_keep
+        return merged(remove), merged(keep)
 
-        WE_to_remove, WE_to_keep = Expression(), Expression()
-        for i, j, k in [*T(order, 3), *((i, 0, j) for i, j in T(order, 2))]:
-            WE_we_to_remove, WE_we_to_keep = WE_we(i, j, k)
-            WE_to_remove, WE_to_keep = WE_to_remove + WE_we_to_remove, WE_to_keep + WE_we_to_keep
+    @memoized
+    def H_Eta(order: int) -> Parts:
+        """[H, Eta] of an order, without [H_0, Eta_n]."""
+        return commutators(order, lambda j: (Etas_memory[j], nothing), -1)
+
+    @memoized
+    def H_W_Eta(order: int) -> Parts:
+        """[H, W + Eta] of a lower order, with all terms: [H_0, Eta_n] is the part of P_n that is removed."""
+        W_to_remove, W_to_keep = Ws_memory[order]
+        parts = [
+            H_Eta(order),
+            commutators(order, lambda j: (Ws_memory[j][0], Ws_memory[j][1]), 1),
+            commute_parts(H(0), (W_to_remove, W_to_keep), 1),
+            (Ps_memory[order][0], nothing),
+        ]
+        remove, keep = (sum((part[kind] for part in parts), nothing).simplify() for kind in (0, 1))
+        return remove, keep
+
+    def P_uu_vv_delta(order: int) -> Parts:
+        # P_n = H_n - [H, Eta]_n - 1/2 sum_k ([H, W + Eta]_(n-k) (W_k - Eta_k) + its Hermitian conjugate): all that is
+        # multiplied by the same last factor is added up before, so there is only one product for each k
+        remove, keep = H_Eta(order)
+        remove_k, keep_k = nothing, nothing
+        for k in range(1, order):
+            W_to_remove, W_to_keep = Ws_memory[k]
+            factor = merged(W_to_remove - Etas_memory[k]), W_to_keep
+            part_to_remove, part_to_keep = multiply_parts(H_W_Eta(order - k), factor)
+            remove_k, keep_k = remove_k + part_to_remove, keep_k + part_to_keep
+        remove_k, keep_k = merged(remove_k), merged(keep_k)
 
         half = sp_Rational(1, 2)
-        P_to_remove = Vs_memory.get(order, Expression()) - (E_to_remove + WE_to_remove.simplify(shorten=False) * half)
-        P_to_keep = Hs_memory.get(order, Expression()) - (E_to_keep + WE_to_keep.simplify(shorten=False) * half)
-
-        return P_to_remove, P_to_keep
+        return (
+            Vs_memory.get(order, nothing) - (remove + merged(remove_k + remove_k.dagger()) * half),
+            Hs_memory.get(order, nothing) - (keep + merged(keep_k + keep_k.dagger()) * half),
+        )
 
     return memoized(P_uu_vv_delta)
 
@@ -695,30 +719,20 @@ def get_W_generator(Ws_memory: Mapping[int, Sequence[Expression]], Eta_memory: M
         A function `get_W(order)` returning the pair (W_to_remove, W_to_keep) of Expressions for that order.
     """
 
-    def get_W(order: int) -> tuple[Expression, Expression]:
-        W_to_remove, W_to_keep = Expression(), Expression()
-        for i, j in T(order, 2):
-            Wi_to_remove, Wi_to_keep = Ws_memory.get(i, (Expression(), Expression()))
-            Wj_to_remove, Wj_to_keep = Ws_memory.get(j, (Expression(), Expression()))
-            Ei = Eta_memory.get(i, Expression())
-            Ej = Eta_memory.get(j, Expression())
-
-            # (Wi_k + Wi_R) * (Wj_k + Wj_R)
-            W_to_keep = W_to_keep + Wi_to_keep * Wj_to_keep + Wi_to_remove * Wj_to_remove
-            W_to_remove = W_to_remove + Wi_to_keep * Wj_to_remove + Wi_to_remove * Wj_to_keep
-
-            # The W*Eta cross terms below cancel between U U^dagger = 1 and U^dagger U = 1, so they are left out.
-            # -(Wi_k + Wi_R) * Ej
-            # W_to_keep   = W_to_keep   - Wi_to_remove * Ej
-            # W_to_remove = W_to_remove - Wi_to_keep   * Ej
-            # Ei * (Wj_k + Wj_R)
-            # W_to_keep   = W_to_keep   + Ei * Wj_to_remove
-            # W_to_remove = W_to_remove + Ei * Wj_to_keep
-
-            # - Ei * Ej
-            W_to_keep = W_to_keep - Ei * Ej
-
-        return W_to_remove * (-sp_Rational(1, 2)), W_to_keep * (-sp_Rational(1, 2))
+    def get_W(order: int) -> Parts:
+        # W_i W_j + W_j W_i and Eta_i Eta_j + Eta_j Eta_i are a product and its Hermitian conjugate, so only i <= j is
+        # multiplied. (The cross terms W Eta cancel between U U^dagger = 1 and U^dagger U = 1.)
+        remove, keep = Expression(), Expression()
+        for i in range(1, order // 2 + 1):
+            j = order - i
+            nothing = (Expression(), Expression())
+            W_i, W_j = Ws_memory.get(i, nothing), Ws_memory.get(j, nothing)
+            to_remove, to_keep = multiply_parts((W_i[0], W_i[1]), (W_j[0], W_j[1]))
+            to_keep = merged(to_keep - Eta_memory.get(i, Expression()) * Eta_memory.get(j, Expression()))
+            if i != j:
+                to_remove, to_keep = merged(to_remove + to_remove.dagger()), merged(to_keep + to_keep.dagger())
+            remove, keep = remove + to_remove, keep + to_keep
+        return remove * (-sp_Rational(1, 2)), keep * (-sp_Rational(1, 2))
 
     return memoized(get_W)
 
@@ -1201,8 +1215,11 @@ class EffectiveFrame:
         # return the orders computed so far
         self.__solved = None
 
-        with shared_shortener():
-            self.__solve(max_order, method, mask)
+        try:
+            with shared_shortener():
+                self.__solve(max_order, method, mask)
+        finally:
+            forget_parts()
         self.__extract_ns = extract_ns
         self.__solved = (method.upper(), max_order)
 
@@ -1335,13 +1352,7 @@ class EffectiveFrame:
             if self.subspaces is not None:
                 O_final_projected = np_sum(
                     [
-                        np_sum(
-                            [
-                                cancel(v) * k
-                                for k, v in group_by_operators(self.__composite_basis.project(mul_group.fn)).items()
-                            ]
-                        )
-                        * Mul(*mul_group.inf).simplify()
+                        in_operators(mul_group.fn, self.__composite_basis) * Mul(*mul_group.inf).simplify()
                         for mul_group in progress(O_final.expr, desc="Converting to operator form", disable=disable)
                     ]
                 )
@@ -1377,12 +1388,7 @@ class EffectiveFrame:
                     for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable
                     ):
-                        O_dict_form[Mul(*mul_group.inf)] = np_sum(
-                            [
-                                cancel(v) * k
-                                for k, v in group_by_operators(self.__composite_basis.project(mul_group.fn)).items()
-                            ]
-                        )
+                        O_dict_form[Mul(*mul_group.inf)] = in_operators(mul_group.fn, self.__composite_basis)
                 else:
                     for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable

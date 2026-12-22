@@ -6,7 +6,7 @@ import pytest
 import sympy as sp
 
 from sympt import BosonOp, Dagger, RDSymbol, t
-from sympt.shorten import NotShortened, Shortener, current_shortener, shared_shortener
+from sympt.shorten import BUDGET, NotShortened, Shortener, current_shortener, shared_shortener
 
 a, b = BosonOp("a"), BosonOp("b")
 N, M = Dagger(a) * a, Dagger(b) * b
@@ -49,7 +49,8 @@ def test_multiplied_out_is_equal() -> None:
         except NotShortened:
             continue
         assert value(result) == pytest.approx(value(expression)), expression
-        assert shortener.size(shortener.shorten(expression)) <= shortener.size(expression)
+        with_symbols = shortener.commuting(expression)
+        assert shortener.cost(shortener.shorten(with_symbols)) <= shortener.cost(with_symbols)
 
 
 def test_hidden_zeros_are_found() -> None:
@@ -93,18 +94,33 @@ def test_infinities_do_not_cancel() -> None:
 
 
 def test_wasted_work_is_limited() -> None:
-    # nothing cancels: after some attempts it stops trying, until something is gained
+    # nothing cancels in these: it stops trying when the budget is used up, until something is gained
     shortener = Shortener()
-    symbols = sp.symbols("d:12")
-    for i in range(12):
-        long = sp.Mul(*[sum(symbols) + i + j for j in range(2)]) * (symbols[0] + symbols[i])
+    symbols = sp.symbols("d:30")
+    for i in range(1, 40):
+        long = sp.Mul(*[sum(symbols) + i * j for j in range(1, 4)])
         assert shortener.shorten(long) is long
-    assert 0 <= shortener.budget < 300
-    budget = shortener.budget
-    assert shortener.shorten((x + y) * (x - y) * w - x**2 * w + y**2 * w) == 0
-    assert shortener.budget > budget
+    assert shortener.work < 3 * BUDGET
+    assert shortener.budget == 0
+    # what costs no more than an operation on the expression is still tried, and earns a new budget
+    nested = sp.S.Zero
+    for symbol in symbols[:4]:
+        nested = (nested + symbol) * (x + 1) - symbol * x - symbol
+    assert shortener.shorten(nested) == 0
+    assert shortener.budget > 0
     # and every result is remembered
     assert shortener.shorten(long) is long
+
+
+def test_the_form_with_fewer_different_parts() -> None:
+    # the same sum many times: a tree with millions of nodes, but only a few parts, so it stays as it is
+    nested: sp.Expr = x + y
+    for i in range(20):
+        nested = nested * (nested + i)
+    shortener = Shortener()
+    cost = shortener.cost(nested)
+    assert cost < 300
+    assert shortener.shorten(nested) is nested
 
 
 def test_one_shortener_for_a_solve() -> None:
