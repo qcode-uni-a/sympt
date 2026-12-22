@@ -50,6 +50,10 @@ test = ["pytest>=8"]
 benchmark = ["pytest>=8", "pytest-benchmark>=5"]
 examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 
+# named, because setuptools takes any other folder here for a second package and refuses to build
+[tool.setuptools]
+packages = ["sympt"]
+
 # the type hints are part of the package: editors and type checkers use them
 [tool.setuptools.package-data]
 sympt = ["py.typed"]
