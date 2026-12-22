@@ -12,7 +12,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 - the [ZZ interaction, dispersive shift, cross-Kerr interaction and anharmonicity](#interactions),
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
 - [how accurate the result is](#how-accurate-is-it),
-- plots: [what was eliminated](#before-and-after), and [energies against a parameter](#where-it-holds),
+- plots: [what was eliminated](#before-and-after), [the levels and their shifts](#levels), and [energies against a parameter](#where-it-holds),
 - [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
 
 The example is a pair of coupled transmons:
@@ -96,6 +96,15 @@ frame.plot.matrix({omega_1: 4.4, omega_2: 5.0, alpha: 0.25, g: 0.05}, bosons=3);
 ```
 
 The states are named by their numbers of bosons, here $|n_a n_b\rangle$, with the state of a finite subspace in front. Plots need matplotlib, which `pip install sympt[plot]` installs too.
+
+(levels)=
+## Levels and shifts
+
+`plot.levels` draws the energy levels and how far each of them is shifted (blue). A dashed line is an eliminated coupling, with its size divided by the energy gap. It is red if that is above 0.1, close to a resonance:
+
+```{code-cell} ipython3
+frame.plot.levels({omega_1: 4.68, omega_2: 5.0, alpha: 0.25, g: 0.01});
+```
 
 (where-it-holds)=
 ## Energies against a parameter
