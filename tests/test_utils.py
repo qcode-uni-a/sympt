@@ -16,6 +16,7 @@ from sympt.utils import (
     group_by_operators,
     group_by_order,
     partitions,
+    substituted_terms,
 )
 
 
@@ -175,3 +176,18 @@ print(frame.get_H(return_form="dict_operator"))
     }
     assert len(outputs) == 1, outputs
     assert outputs.pop().startswith("[Dagger(a)*a, Dagger(b)*b, Dagger(c)*c]")
+
+
+def test_normal_ordering_is_the_repeated_substitution():
+    a, b = BosonOp("a"), BosonOp("b")
+    ad = Dagger(a)
+    rule = {a * ad: ad * a + 1}
+    for operator in (a * ad, a**2 * ad**2, a * ad * a * ad, 3 * ad * a**3 * ad**2, (a + ad) * a):
+        expected, previous = operator.expand(), None
+        while expected != previous:
+            previous, expected = expected, expected.subs(rule).expand()
+        terms = substituted_terms(operator, tuple(rule.items()))
+        assert sp.Add(*[coeff * term for coeff, term in terms]) == expected
+    # modes without a rule stay as they are, also without any rules
+    assert substituted_terms(b * Dagger(b), tuple(rule.items())) == ((1, b * Dagger(b)),)
+    assert substituted_terms(a * ad, ()) == ((1, a * ad),)
