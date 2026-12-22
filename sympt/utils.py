@@ -1003,7 +1003,7 @@ def extract_frequencies(term: Expr) -> Expr | int:
     Returns the factor multiplying the time t in the exponent of a time-dependent term.
 
     For a term proportional to exp(I * omega * t) it returns I * omega (the solver multiplies it by -I * hbar to
-    get the energy hbar * omega).
+    get the energy hbar * omega). With several exponentials, such as those of two drives, the factors add up.
 
     Parameters
     ----------
@@ -1013,29 +1013,24 @@ def extract_frequencies(term: Expr) -> Expr | int:
     Returns
     -------
     Expr or int
-        The coefficient of t in the argument of the term's time-dependent exponential, or 0 if the term does not
-        depend on t.
+        The coefficient of t in the exponent, or 0 if the term does not depend on t.
 
     Raises
     ------
     ValueError
-        If the term depends on t other than through one exponential (such as t * x), or contains more than one
-        time-dependent exponential.
+        If the term depends on t in another way (such as t * x or t * exp(I * omega * t)).
     """
-    if not term.has(t):
-        return 0
-    term = sp_factor_terms(term)
-    exponentials_atoms = [exp_atom for exp_atom in term.atoms(exp) if exp_atom.has(t)]
-    if len(exponentials_atoms) == 0:
-        # t outside an exponential (such as t * x): not a periodic drive, and treating it as static would be wrong
-        raise ValueError(f"The time dependence of {term} is not of the form exp(I*omega*t): not supported.")
-    if len(exponentials_atoms) > 1:
-        raise ValueError(
-            "The term contains more than one exponential. If you see this error, please report it to the developers."
-        )
-
-    exp_arg: Any = exponentials_atoms.pop().args[0]
-    return exp_arg.coeff(t)
+    frequency = 0
+    factors: Any = Mul.make_args(sp_factor_terms(term))
+    for factor in factors:
+        if not factor.has(t):
+            continue
+        rate = factor.args[0].diff(t) if isinstance(factor, exp) else t
+        if rate.has(t):
+            # not a periodic drive, and treating it as static would be wrong
+            raise ValueError(f"The time dependence of {term} is not of the form exp(I*omega*t): not supported.")
+        frequency += rate
+    return frequency
 
 
 """

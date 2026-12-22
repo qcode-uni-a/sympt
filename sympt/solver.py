@@ -748,21 +748,18 @@ class EffectiveFrame:
         if isinstance(V, ImmutableDenseMatrix):
             V = sp_Matrix(V)
 
-        v = V if V is not None else sp_zeros(*H.shape) if isinstance(H, sp_Matrix) else 0
-        sint_cost_dict = {
-            k: -I * Rational(1, 2) * (exp(I * k.args[0]) - exp(-I * k.args[0])) for k in (H + v).atoms(sin) if k.has(t)
-        }
-        sint_cost_dict.update(
-            {k: Rational(1, 2) * (exp(I * k.args[0]) + exp(-I * k.args[0])) for k in (H + v).atoms(cos) if k.has(t)}
-        )
+        # (H and V one by one: they may not fit together, which `formatter` explains)
+        functions = H.atoms(sin, cos) | (V.atoms(sin, cos) if V is not None else set())
+        exponentials = {}
+        for function in functions:
+            if function.has(t):
+                plus, minus = exp(I * function.args[0]), exp(-I * function.args[0])
+                exponentials[function] = (plus - minus) / (2 * I) if isinstance(function, sin) else (plus + minus) / 2
 
-        self.H_input = H.subs(sint_cost_dict)
-        self.V_input = V.subs(sint_cost_dict) if V is not None else V
+        self.H_input = H.subs(exponentials)
+        self.V_input = V.subs(exponentials) if V is not None else V
 
         self.symbol_values = symbol_values
-
-        del v
-        del sint_cost_dict
 
         self.subspaces = as_subspaces(subspaces)
         self.__solved: tuple[str, int] | None = None  # (method, max_order) of the last solve
