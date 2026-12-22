@@ -72,7 +72,6 @@ from sympy import (
     exp,
     sin,
     sympify,
-    together,
 )
 from sympy import Matrix as sp_Matrix
 from sympy import Rational as sp_Rational
@@ -108,7 +107,15 @@ from sympt.input_checks import (
     warn_of_strong_coupling,
 )
 from sympt.logging_config import setup_logger
-from sympt.number_form import MODES, NumberGroup, from_number_form, number_symbol, to_number_form
+from sympt.number_form import (
+    EPSILON,
+    MODES,
+    NumberGroup,
+    for_existing_states,
+    from_number_form,
+    number_symbol,
+    to_number_form,
+)
 from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
@@ -215,12 +222,10 @@ def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
     Returns
     -------
     Expr
-        The value. It is infinite only if the function is: a term such as ``N * (1 / N)`` is reduced first.
+        The value, infinite if an energy denominator vanishes.
     """
     value = element.xreplace(occupations)
-    if value.has(S.ComplexInfinity, S.NaN):
-        value = together(element).cancel().xreplace(occupations)
-    return value
+    return cancel(value).xreplace({EPSILON: S.Zero}) if value.has(EPSILON) else value
 
 
 def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
@@ -338,8 +343,10 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
         P_mat_non_zeros = np_nonzero(P_mat)
 
         D = W_delta(tuple(Delta))
+        changes = tuple((n, int(d)) for n, d in zip(mul_group.Ns, Delta) if n in MODES)
 
         if not correct_denominator:
+            D = D.copy()  # W_delta's arrays are cached
             # every element to eliminate needs a nonzero energy denominator: dividing it by 1 instead would give a
             # wrong result without any warning
             for i, j in zip(*P_mat_non_zeros):
@@ -347,10 +354,9 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
                     if not is_hidden_zero(P_mat[i, j]):
                         raise_degenerate(i, j, Delta)
                     P_mat[i, j] = S.Zero
+                D[i, j] = for_existing_states(D[i, j], changes)
 
-            # a copy: W_delta's arrays are cached, and the 1s only go where nothing is eliminated
-            D = D.copy()
-            D[D == 0] = 1
+            D[D == 0] = 1  # only where nothing is eliminated
             Eta = Eta + mul_group.with_fn(sp_elementwise(sp_Matrix(1 / D), P_mat))
             continue
 
@@ -371,7 +377,7 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
                 if denominator == 0:
                     degenerate += sp_Add(*terms)
                     continue
-                eliminated.append(sp_Add(*terms) / denominator)
+                eliminated.append(sp_Add(*terms) / for_existing_states(denominator, changes))
             if degenerate != 0 and not is_hidden_zero(degenerate):
                 raise_degenerate(i, j, Delta)
             Eta_mat[i, j] = sp_Add(*eliminated)

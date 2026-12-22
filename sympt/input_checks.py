@@ -15,7 +15,7 @@ from sympy.physics.quantum import Operator
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.classes import Expression, RDOperator, hbar, t
-from sympt.number_form import MODES
+from sympt.number_form import EPSILON, MODES
 from sympt.shared_parts import part_replaced
 
 # Couplings above this times their energy gap give a warning: a common rule of thumb for "much smaller than 1".
@@ -88,7 +88,7 @@ def strongest_coupling(eta: Expression) -> tuple[float, str]:
             after = [max(d, 0) + e for d, e in zip(change, extra, strict=True)]
             before = [n - d for n, d in zip(after, change, strict=True)]
             factor = sqrt(prod(factorial(max(p)) / factorial(min(p)) for p in zip(after, before, strict=True)))
-            values = (*zip(modes, map(Integer, after), strict=True), (hbar, S.One))
+            values = (*zip(modes, map(Integer, after), strict=True), (hbar, S.One), (EPSILON, S.Zero))
             for (i, j), element in group.fn.todok().items():
                 element = part_replaced(element, values)
                 try:  # terms that oscillate with the time can add up

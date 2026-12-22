@@ -15,9 +15,10 @@ from functools import cache, lru_cache
 from itertools import product
 from typing import Any
 
+import numpy as np
 from numpy import array as np_array
 from numpy import ndarray as np_ndarray
-from sympy import Add, Dummy, Expr, Matrix, Mul, MutableDenseMatrix, Pow, S
+from sympy import Add, Dummy, Expr, Matrix, Mul, MutableDenseMatrix, Pow, S, lambdify, sqrt
 from sympy.physics.quantum import Dagger
 from sympy.physics.quantum.boson import BosonOp
 from sympy.polys.matrices import DomainMatrix
@@ -32,6 +33,12 @@ LARGE = 8
 
 # The mode of each symbol that stands for a number operator.
 MODES: dict[Any, BosonOp] = {}
+
+# Added to energy denominators that are 0 for a transition to a negative number of bosons, see `for_existing_states`.
+EPSILON = Dummy("epsilon", positive=True)
+
+# Up to which number of bosons such transitions are looked for.
+REACH = 10
 
 
 @cache
@@ -105,6 +112,26 @@ class NumberGroup(MulGroup):
         # (f(N) L_k)^dagger = L_-k f*(N) = f*(N + k) L_-k
         fn = adjoint(self.shifted(self.delta))
         return group(fn, -self.delta, self.Ns, self.is_time_dependent)
+
+
+@cache
+def for_existing_states(denominator: Expr, changes: tuple[tuple[Any, int], ...]) -> Expr:
+    """
+    Returns an energy denominator that gives 0 for transitions to a negative number of bosons, which don't exist.
+
+    Such a state can have the same energy as one that exists: 1 and -1 for energies ``N**2``. Its contribution
+    ``N * (N - 1) / (N - 1)`` is 0 for ``N = 1``, but sympy makes ``N`` of it. Adding `EPSILON` to the denominator prevents
+    that. `changes` has the change of the number of bosons for each symbol N.
+    """
+    Ns = [n for n, _ in changes if n in denominator.free_symbols]
+    if not Ns:
+        return denominator
+    others = {x: sqrt(k) for k, x in enumerate(sorted(denominator.free_symbols - set(Ns), key=str), 2)}
+    after = np.indices([2 * REACH + 1] * len(Ns)).reshape(len(Ns), -1) - REACH
+    before = after - np.array([[change] for n, change in changes if n in Ns])
+    missing = ((after < 0) | (before < 0)).any(axis=0)
+    values = lambdify(Ns, denominator.xreplace(others))(*after[:, missing])
+    return denominator + EPSILON if (np.abs(values) < 1e-9).any() else denominator
 
 
 def matrix_product(left: Matrix, right: Matrix) -> Matrix:
@@ -216,8 +243,8 @@ def from_number_form(expression: Expression, extract_ns: bool = False) -> Expres
         if not isinstance(term, NumberGroup):
             groups.append(term)
             continue
-        operators = {n: Dagger(MODES[n]) * MODES[n] for n in term.Ns}
-        Ns = np_array(list(operators.values()), dtype=object)
+        Ns = np_array([Dagger(MODES[n]) * MODES[n] for n in term.Ns], dtype=object)
+        operators = {**dict(zip(term.Ns, Ns, strict=True)), EPSILON: S.Zero}
         if extract_ns or not term.fn_has_bosons:
             fn = term.fn.xreplace(operators) if term.fn_has_bosons else term.fn
             groups.append(MulGroup(fn, term.inf, term.delta, Ns, term.is_time_dependent))

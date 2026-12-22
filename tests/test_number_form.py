@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import sympy as sp
 
-from sympt import Block, BosonOp, Dagger, EffectiveFrame, Expression, MulGroup, RDSymbol
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, Expression, MulGroup, RDSymbol, hbar, t
 from sympt.number_form import (
     NumberGroup,
     from_number_form,
@@ -139,3 +139,33 @@ def test_reading_a_state_where_a_term_vanishes() -> None:
     # E(n) = w n^2: shift g^2 [n / (E(n) - E(n - 1)) + (n + 1) / (E(n) - E(n + 1))]
     assert sp.simplify(frame.project_bosons(0, order=2) + g**2 / w) == 0
     assert sp.simplify(frame.project_bosons(2, order=2) - g**2 / w * (sp.Rational(2, 3) - sp.Rational(3, 5))) == 0
+
+
+# ---- States with a negative number of bosons -------------------------------------------------------------------------
+# With energies N**2, the states 1 and -1 have the same energy, but -1 doesn't exist: a**2 gives 0 for one boson.
+
+w, g = RDSymbol("w", order=0, positive=True), RDSymbol("g", order=1, real=True)
+rotor, pairs = w * (Dagger(a) * a) ** 2, a**2 + Dagger(a) ** 2
+
+
+def test_missing_states_do_not_contribute() -> None:
+    frame = EffectiveFrame(rotor, g * pairs, verbose=False).solve(4, "FD")
+    lower = np.diag(np.sqrt(np.arange(1.0, 30)), 1)
+    exact = np.linalg.eigvalsh(np.diag(np.arange(30.0) ** 2) + 0.004 * (lower @ lower + lower.T @ lower.T))
+    for n in range(5):
+        assert float(frame.project_bosons(n).subs({w: 1, g: 0.004})) == pytest.approx(exact[n], abs=1e-12)
+    # in the operator form, a**2 acts first: for one boson, its term is 0 and Dagger(a)*a is 1
+    frame.get_H()
+    others = [term for term in frame.H_corrections[2].args if not term.has(a**2)]
+    assert sum(others).xreplace({a: sp.S.One, Dagger(a): sp.S.One}) == -3 * g**2 / (4 * w)
+
+
+def test_missing_states_do_not_contribute_with_a_drive() -> None:
+    nu = RDSymbol("nu", order=0, positive=True)
+    frame = EffectiveFrame(rotor, g * (pairs + sp.cos(nu * t) * (a + Dagger(a))), verbose=False).solve(2, "FD")
+    shift: Any = frame.project_bosons(1, order=2)
+    times = [2 * sp.pi / 0.68 * k / 16 for k in range(16)]
+    average = np.mean([complex(shift.subs({w: 1, nu: 0.68, g: 1, hbar: 1, t: time})) for time in times])
+    # one boson goes to 3 by the static coupling, and to 2 and 0 by the drive
+    driven = sum(2 / (-3 + sign * 0.68) + 1 / (1 + sign * 0.68) for sign in (1, -1)) / 4
+    assert average == pytest.approx(-3 / 4 + driven)
