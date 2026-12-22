@@ -808,6 +808,9 @@ class EffectiveFrame:
     plot.energies(symbol, grid, values=None, states=None, shifts=False, bosons=6, ax=None):
         Draws energies against a parameter, compared with exact ones.
 
+    plot.levels(values=None, states=None, bosons=6, axes=None):
+        Draws the levels, their shifts and the eliminated couplings.
+
     energy(state=None, order=None):
         Returns the energy of a state.
 

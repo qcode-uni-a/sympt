@@ -9,6 +9,8 @@ import numpy as np
 from sympy import latex
 from sympy.physics.quantum.boson import BosonOp
 
+from sympt.input_checks import STRONG
+
 if TYPE_CHECKING:
     from sympt.solver import EffectiveFrame
 
@@ -133,17 +135,12 @@ class FramePlots:
         full, orders, U, dims, numbers = frame._matrices({**(values or {}), symbol: grid}, bosons)
         shape = (len(grid), full.shape[-1], full.shape[-1])
         full, effective, U, H0 = (np.broadcast_to(matrix, shape) for matrix in (full, sum(orders), U, orders[0]))
-        size = int(np.prod(numbers))
         if states is None:
+            size = int(np.prod(numbers))
             few = [n for n, state in enumerate(np.ndindex(*numbers)) if max(state, default=0) <= 1]
             rows = [i * size + n for i in range(shape[1] // size) for n in few][: len(COLORS)]
         else:
-            rows = []
-            for state in states:
-                index, occupations = frame._state(state)
-                rows.append(
-                    index * size + int(np.ravel_multi_index(tuple(occupations.values()), numbers) if numbers else 0)
-                )
+            rows = self._rows(states, numbers)
         if len(rows) > len(COLORS):
             raise ValueError(f"At most {len(COLORS)} states can be told apart, not {len(rows)}.")
 
@@ -167,6 +164,142 @@ class FramePlots:
         ax.set_ylabel("Shift of the energy" if shifts else "Energy")
         ax.legend(frameon=False)
         return ax
+
+    def _rows(self, states: Sequence[Mapping[Any, int] | int], numbers: Sequence[int]) -> list[int]:
+        """Returns the rows of states in the numerical matrices."""
+        rows = []
+        for state in states:
+            index, bosons = self._frame._state(state)
+            place = int(np.ravel_multi_index(tuple(bosons.values()), numbers)) if numbers else 0
+            rows.append(index * int(np.prod(numbers)) + place)
+        return rows
+
+    def levels(
+        self,
+        values: Mapping[Any, Any] | None = None,
+        states: Sequence[Mapping[Any, int] | int] | None = None,
+        bosons: int | Mapping[BosonOp, int] = 6,
+        axes: Sequence[Any] | None = None,
+    ) -> Any:
+        """
+        Draws the energy levels, how far each is shifted, and the couplings that were eliminated.
+
+        There is a panel for each group of levels that are coupled with each other. A dashed line is an eliminated
+        coupling, with its size divided by the energy gap. It is red and solid if that is above 0.1, where perturbation
+        theory may fail. A gray solid line is a coupling that is kept.
+
+        Parameters
+        ----------
+        values : dict, optional
+            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet.
+        states : list, optional
+            The states, each as for `EffectiveFrame.energy` (default is None: those with up to two bosons altogether).
+        bosons : int or dict, optional
+            The number of states of every mode in the calculation, or ``{a: 10, b: 5}`` (default is 6).
+        axes : sequence of matplotlib Axes, optional
+            Where to draw, one for each group (default is None: in a new figure).
+
+        Returns
+        -------
+        sequence of matplotlib Axes
+            The axes.
+
+        Raises
+        ------
+        AttributeError, ImportError
+            As `matrix`.
+        ValueError
+            If the Hamiltonian is driven, if a symbol has no value, if `bosons` lacks a mode, or if there are more than 16
+            states.
+        """
+        frame, plt = self._frame, pyplot()
+        if frame._is_driven:
+            raise ValueError("`levels` can't draw driven Hamiltonians yet.")
+        full, orders, U, dims, numbers = frame._matrices(values, bosons)
+        effective, energies = sum(orders), np.diag(orders[0]).real
+        if states is None:
+            size = int(np.prod(numbers))
+            few = [n for n, state in enumerate(np.ndindex(*numbers)) if sum(state) <= 2]
+            rows = [i * size + n for i in range(len(full) // size) for n in few]
+        else:
+            rows = self._rows(states, numbers)
+        if len(rows) > NAMED:
+            raise ValueError(f"{len(rows)} levels are too many for a diagram: choose up to {NAMED} with `states`.")
+
+        names = names_of_states(dims, numbers)
+        shifted = energies_of_states(full[None], effective[None], U[None], rows)[0][0]
+        shifts = dict(zip(rows, shifted - energies[rows], strict=True))
+        groups = [group for group in coupled_groups(full, rows) if len(group) > 1] or [rows]
+        if axes is None:
+            size = (min(14, 1 + 1.15 * sum(map(len, groups))), 3.8)
+            widths = [len(group) for group in groups]
+            axes = plt.subplots(1, len(groups), figsize=size, width_ratios=widths, squeeze=False, layout="constrained")[
+                1
+            ][0]
+        for ax, group in zip(axes, groups, strict=True):
+            draw_levels(ax, sorted(group, key=lambda row: energies[row]), full, effective, energies, shifts, names)
+        axes[0].set_ylabel("Energy")
+        return axes
+
+
+def coupled_groups(matrix: Any, rows: Sequence[int]) -> list[list[int]]:
+    """Returns the groups of states that are coupled with each other, directly or through other ones of these states."""
+    groups: list[list[int]] = []
+    for row in rows:
+        linked = [group for group in groups if any(matrix[row, other] != 0 for other in group)]
+        groups = [group for group in groups if group not in linked] + [
+            [row, *(other for group in linked for other in group)]
+        ]
+    return sorted(groups, key=min)
+
+
+def draw_levels(
+    ax: Any,
+    rows: Sequence[int],
+    full: Any,
+    effective: Any,
+    energies: Any,
+    shifts: Mapping[int, float],
+    names: Sequence[str],
+) -> None:
+    """Draws a group of levels from left to right, with the lowest one first."""
+    half, place = 0.33, {row: x for x, row in enumerate(rows)}
+    for x, row in enumerate(rows):
+        for other in rows[x + 1 :]:
+            coupling, gap = abs(full[row, other]), abs(energies[other] - energies[row])
+            if coupling == 0:
+                continue
+            is_kept = abs(effective[row, other]) > coupling / 2
+            ratio = coupling / gap if gap else np.inf
+            is_strong = not is_kept and ratio > STRONG
+            style = "-" if is_kept or is_strong else (0, (3, 3))
+            color = "#d9482b" if is_strong else "0.7"
+            ends = (x + half, place[other] - half), (energies[row], energies[other])
+            ax.plot(*ends, ls=style, color=color, lw=1.8 if is_strong else 1.2, zorder=1)
+            if not is_kept:
+                # further down on longer lines, which cross the others in the middle
+                part = 0.5 - 0.12 * (place[other] - x - 1)
+                middle = [start + part * (end - start) for start, end in ends]
+                box = {"facecolor": "white", "edgecolor": "none", "pad": 1}
+                ax.annotate(
+                    f"{ratio:.2g}",
+                    middle,
+                    ha="center",
+                    va="center",
+                    fontsize=8,
+                    color="0.15" if is_strong else "0.45",
+                    bbox=box,
+                )
+        ax.plot([x - half, x + half], [energies[row]] * 2, color="0.1", lw=2.2, solid_capstyle="round", zorder=2)
+        above = {"xytext": (0, 4), "textcoords": "offset points", "ha": "center", "va": "bottom"}
+        shift = "resonance" if np.isnan(shifts[row]) else f"{shifts[row]:+.2g}".replace("-", "\N{MINUS SIGN}")
+        ax.annotate(shift, (x, energies[row]), fontsize=8, color=COLORS[0], **above)
+        ax.annotate(rf"$|{names[row]}\rangle$", (x, energies[row]), **{**above, "xytext": (0, 15)})
+    ax.set_xticks([])
+    ax.margins(x=0.08, y=0.05)
+    low, high = ax.get_ylim()
+    ax.set_ylim(low, high + 0.17 * (high - low))
+    ax.spines[["top", "right", "bottom"]].set_visible(False)
 
 
 def energies_of_states(full: Any, effective: Any, U: Any, rows: Sequence[int]) -> tuple[Any, Any]:

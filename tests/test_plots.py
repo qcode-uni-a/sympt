@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import sympy as sp
 
-from sympt import BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol, hbar, t
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol, hbar, t
 
 plt = pytest.importorskip("matplotlib.pyplot")
 plt.switch_backend("Agg")
@@ -73,6 +73,38 @@ def test_energies_close_to_a_resonance_and_with_other_methods(rabi: EffectiveFra
     frame = EffectiveFrame(H, V, verbose=False).solve(2, "FD")
     ax = frame.plot.energies(g, [0, 0.1, 0.2], {W: 1}, [2])
     assert ax.lines[0].get_ydata() == pytest.approx([5, 5 + 0.01 * (1 / 5 + 1 / 4), 5 + 0.04 * (1 / 5 + 1 / 4)])
+
+
+def test_levels(rabi: EffectiveFrame) -> None:
+    axes = rabi.plot.levels({w: 1, W: 1.6, g: 0.05})
+    texts = [[text.get_text() for text in ax.texts] for ax in axes]
+    # up to two bosons, in two groups: the coupling changes the spin and the number of bosons together
+    assert len(axes) == 2 and sum("rangle" in text for text in texts[0] + texts[1]) == 6
+    # from (1; 1) to (0; 0): the coupling divided by the gap, and the shift of (1; 0), the lowest state
+    assert "0.083" in texts[0] and "\N{MINUS SIGN}0.00096" in texts[1]
+    colors = [line.get_color() for ax in axes for line in ax.lines if line.get_linestyle() == "-"]
+    assert colors.count("#d9482b") == 1  # sqrt(2) g / 0.6 is above 0.1
+
+
+def test_levels_with_couplings_that_are_kept() -> None:
+    H, V = W * sp.diag(0, 0.4, 3, 9), g * sp.Matrix([[0, 1, 1, 0], [1, 0, 1, 0], [1, 1, 0, 0], [0, 0, 0, 0]])
+    mask = Block(fin=np.array([[0, 0, 1, 0], [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]]))
+    frame = EffectiveFrame(H, V, verbose=False).solve(2, "ACE", mask)
+    (ax,) = frame.plot.levels({W: 1, g: 0.1})  # without the state that isn't coupled
+    kept = [line for line in ax.lines if line.get_linestyle() == "-" and line.get_color() == "0.7"]
+    assert len(ax.lines) == 6 and len(kept) == 1
+    # states that aren't coupled with each other are drawn together
+    (ax,) = frame.plot.levels({W: 1, g: 0.1}, [2, 3])
+    assert len(ax.lines) == 2
+
+
+def test_errors_of_levels(rabi: EffectiveFrame) -> None:
+    values = {w: 1, W: 1.6, g: 0.05}
+    with pytest.raises(ValueError, match="17 levels are too many"):
+        rabi.plot.levels(values, [{a: n} for n in range(17)], bosons=20)
+    driven = EffectiveFrame(hbar * W * sz, hbar * g * sp.cos(w * t) * sx, spin, verbose=False).solve(2)
+    with pytest.raises(ValueError, match="driven"):
+        driven.plot.levels(values)
 
 
 def test_errors_of_energies(rabi: EffectiveFrame) -> None:
