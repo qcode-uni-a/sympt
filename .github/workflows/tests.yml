@@ -9,8 +9,7 @@ name: Tests
 on:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  pull_request:  # into any branch: also for a pull request that builds on another one
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
