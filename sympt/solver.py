@@ -137,8 +137,9 @@ from sympt.number_form import (
     to_number_form,
     value_at,
 )
-from sympt.numerical import largest_errors, matrix_function
-from sympt.shared_parts import forget_parts, replaced
+from sympt.numerical import largest_errors, matrix_function, numerical_matrix
+from sympt.plots import FramePlots
+from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
     P,
@@ -800,6 +801,9 @@ class EffectiveFrame:
 
     check(values=None, bosons=10):
         Compares the energies with exact ones.
+
+    plot.matrix(values=None, bosons=4, axes=None):
+        Draws the matrices of the Hamiltonian and of the effective one.
 
     energy(state=None, order=None):
         Returns the energy of a state.
@@ -1890,19 +1894,11 @@ class EffectiveFrame:
         solved_order = self.__check_solved()
         if self.__do_time_dependent:
             raise ValueError("`check` can't compare driven Hamiltonians yet.")
-        numbers = self.__numbers_of_states(bosons)
-        numerical = {symbol: sympify(value) for symbol, value in (values or {}).items()}
-
-        def matrix(operator: Expression) -> Any:
-            groups = [group.with_fn(replaced(group.fn, numerical)) for group in merged(operator).expr]
-            groups = [group for group in groups if group != 0]
-            return matrix_function(Expression(groups), [], numbers, "numpy")() if groups else 0
-
-        full = matrix(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()))
-        orders = [matrix(self.__Hs_final.get(k, Expression())) for k in range(solved_order + 1)]
+        full, orders, _, numbers = self._matrices(values, bosons)
         effective = [sum(orders[: k + 1]) for k in range(solved_order + 1)]
         # the first order of U is enough to find the state that belongs to an effective one
-        U = np_eye(len(full)) + np_nan_to_num(matrix(self.__Up.get(1, Expression())), posinf=0, neginf=0)
+        first_order = numerical_matrix(self.__Up.get(1, Expression()), values, numbers)
+        U = np_eye(len(full)) + np_nan_to_num(first_order, posinf=0, neginf=0)
         errors, edge = largest_errors(full, effective, U, numbers)
 
         if edge > 1e-6:
@@ -1914,6 +1910,29 @@ class EffectiveFrame:
                 "are too strong or close to a resonance."
             )
         return dict(enumerate(errors))
+
+    @property
+    def plot(self) -> FramePlots:
+        """
+        The plots of the frame, such as ``frame.plot.matrix(values)``. See `sympt.plots.FramePlots`.
+
+        They need matplotlib: ``pip install sympt[plot]``.
+        """
+        return FramePlots(self)
+
+    def _matrices(
+        self, values: Mapping[Any, Any] | None, bosons: int | Mapping[BosonOp, int]
+    ) -> tuple[Any, list[Any], list[int], list[int]]:
+        """
+        Returns the numerical matrices of the Hamiltonian and of each order of the effective one, and what their states
+        are: the dimensions of the finite subspaces, and the number of states of each mode.
+        """
+        self.__check_solved()
+        numbers = self.__numbers_of_states(bosons)
+        full = numerical_matrix(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()), values, numbers)
+        orders = [numerical_matrix(expression, values, numbers) for expression in self.__Hs_final.values()]
+        dims = [subspace.dim for subspace in self.subspaces or []] or [self.__Hs_final[0].expr[0].fn.rows]
+        return full, orders, dims, numbers
 
     def __numbers_of_states(self, bosons: int | Mapping[BosonOp, int]) -> list[int]:
         """Returns the number of states for each mode, from one for all or a dict."""

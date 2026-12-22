@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from importlib import import_module
 from math import factorial, inf, prod, sqrt
 from typing import Any
 
 import numpy as np
-from sympy import Integer, S, lambdify
+from sympy import Integer, S, lambdify, sympify
 
 from sympt.classes import Expression, hbar
 from sympt.number_form import EPSILON, MODES, value_at
+from sympt.shared_parts import replaced
 
 # sympy can't write its infinity as numpy code
 INFINITE = {S.ComplexInfinity: S.NaN}
@@ -85,6 +86,18 @@ def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[
         return result[..., places]
 
     return matrix
+
+
+def numerical_matrix(operator: Expression, values: Mapping[Any, Any] | None, bosons: Sequence[int]) -> Any:
+    """
+    Returns the matrix of an operator in the number form, for one set of values, or 0 if the operator is 0.
+
+    The values go into the formulas first, which is much faster than `matrix_function` with arguments.
+    """
+    numbers = {symbol: sympify(value) for symbol, value in (values or {}).items()}
+    groups = [group.with_fn(replaced(group.fn, numbers)) for group in operator.simplify(shorten=False).expr]
+    groups = [group for group in groups if group != 0]
+    return matrix_function(Expression(groups), [], bosons, "numpy")() if groups else 0
 
 
 def largest_errors(full: Any, effective: Sequence[Any], U: Any, bosons: Sequence[int]) -> tuple[list[float], float]:
