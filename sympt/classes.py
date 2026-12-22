@@ -1362,7 +1362,7 @@ class RDOperator(Operator):
 class RDBasis:
     """
     Represents a basis of quantum operators on a finite subspace: the identity and the generalized Gell-Mann
-    matrices, or, in projector form, the matrix units |i><j|.
+    matrices, or, in projector form, the matrix units ``|i><j|``.
 
     Attributes
     ----------
@@ -1385,7 +1385,7 @@ class RDBasis:
     Methods
     -------
     get_projector_matrices(self):
-        Returns the matrix units |i><j| of the subspace.
+        Returns the matrix units ``|i><j|`` of the subspace.
 
     get_gell_mann(self):
         Generates Gell-Mann matrices to form the basis.
@@ -1403,7 +1403,7 @@ class RDBasis:
         dim : int
             The dimension of the subspace. Must be given.
         projector_form : bool, optional
-            If True, the basis elements are the matrix units |i><j| (element ``i * dim + j``) instead of the
+            If True, the basis elements are the matrix units ``|i><j|`` (element ``i * dim + j``) instead of the
             identity and the generalized Gell-Mann matrices. Default is False.
 
         Raises
@@ -1451,7 +1451,7 @@ class RDBasis:
 
     def get_projector_matrices(self) -> list[Matrix]:
         """
-        Returns the projector matrices for the basis: the matrix units |i><j|, with a single 1 in row i and
+        Returns the projector matrices for the basis: the matrix units ``|i><j|``, with a single 1 in row i and
         column j.
 
         Returns

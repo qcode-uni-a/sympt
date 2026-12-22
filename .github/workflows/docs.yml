@@ -1,0 +1,44 @@
+# Builds the documentation in docs/ and publishes it on https://qcode-uni-a.github.io/sympt/, for every change of main.
+# Pull requests only build it, in tests.yml.
+
+name: Publish documentation
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: "3.14"
+        activate-environment: true
+    - run: uv pip install . --group docs
+    - run: sphinx-build --fail-on-warning --keep-going docs docs/_build
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: docs/_build
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - id: deployment
+      uses: actions/deploy-pages@v5
