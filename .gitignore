@@ -59,3 +59,8 @@ PySW/.ipynb_checkpoints/
 
 # Ignore global gitignore entries (if applicable)
 .gitignore_global
+
+# Built documentation
+docs/_build/
+docs/examples/
+docs/jupyter_execute/

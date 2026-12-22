@@ -1,0 +1,133 @@
+---
+file_format: mystnb
+kernelspec:
+  name: python3
+---
+
+# Energies, interactions and numerical functions
+
+An effective Hamiltonian is often only the first step. This page shows how to get from it to
+
+- the [energy of a state](#energies),
+- the [ZZ interaction, dispersive shift, cross-Kerr interaction and anharmonicity](#interactions),
+- [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
+- [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
+
+The example is a pair of coupled transmons:
+
+```{code-cell} ipython3
+import numpy as np
+
+from sympt import BosonOp, Dagger, EffectiveFrame, RDSymbol
+
+omega_1 = RDSymbol("omega_1", order=0, positive=True)
+omega_2 = RDSymbol("omega_2", order=0, positive=True)
+alpha = RDSymbol("alpha", order=0, positive=True)
+g = RDSymbol("g", order=1, real=True)
+a, b = BosonOp("a"), BosonOp("b")
+
+
+def transmon(omega, a):
+    return omega * Dagger(a) * a - alpha / 2 * Dagger(a) ** 2 * a**2
+
+
+H = transmon(omega_1, a) + transmon(omega_2, b)
+V = g * (Dagger(a) * b + Dagger(b) * a)
+frame = EffectiveFrame(H, V, verbose=False).solve(max_order=2, method="FD")
+```
+
+Use `method="FD"` if you want energies: a state only has one if the effective Hamiltonian doesn't couple it to others. If it still does, there is an error.
+
+## Energies
+
+`energy` takes the number of bosons in each mode. Modes that are left out have none:
+
+```{code-cell} ipython3
+frame.energy({a: 1})
+```
+
+For a finite subspace, give the number of the state, which is its row in the matrices: `frame.energy({a: 1, spin: 0})`. With `order=2` you get a single order.
+
+(interactions)=
+## ZZ, dispersive shift, cross-Kerr and anharmonicity
+
+`interaction(x, y)` is $E_{11} - E_{10} - E_{01} + E_{00}$: how much an excitation of x changes the energy of an excitation of y.
+
+| x and y | Result |
+|---|---|
+| two qubits | ZZ interaction |
+| two modes | cross-Kerr interaction |
+| a mode and a qubit | dispersive shift, the whole 2χ |
+| twice the same mode | anharmonicity, $E_2 - 2 E_1 + E_0$ |
+
+```{code-cell} ipython3
+frame.interaction(a, b)
+```
+
+```{code-cell} ipython3
+frame.interaction(a, a, order=0)
+```
+
+:::{note}
+The states 0 and 1 of a finite subspace are the first two rows of its matrices. With `omega_z / 2 * sz`, 0 is the state with the *higher* energy, so the dispersive shift gets the opposite sign.
+:::
+
+(numerical-functions)=
+## Numerical functions: `lambdify`
+
+`lambdify` returns a fast function for the matrix of the effective Hamiltonian, like the function of the same name in sympy. For arrays it returns one matrix for each value:
+
+```{code-cell} ipython3
+H_eff = frame.lambdify([omega_1, omega_2, alpha, g], bosons=3)
+
+frequencies = np.linspace(4.0, 4.6, 1000)
+matrices = H_eff(frequencies, 5.0, 0.25, 0.01)
+matrices.shape
+```
+
+`bosons=3` keeps the states with 0, 1 and 2 bosons of each mode, and `bosons={a: 3, b: 5}` sets the modes one by one. The states are ordered as in a tensor product: the subspaces first, then the modes by name. Here, $|n_a n_b\rangle$ is number $3 n_a + n_b$, so these are the first ZZ interactions, in MHz:
+
+```{code-cell} ipython3
+E = np.diagonal(matrices, axis1=-2, axis2=-1)
+zz = E[:, 4] - E[:, 3] - E[:, 1] + E[:, 0]
+1e3 * zz[:3]
+```
+
+All symbols without a value have to be arguments, and for a driven system the time `t` too. `hbar` is 1 unless it is an argument.
+
+## Observables
+
+`operator` transforms another operator into the effective frame and returns its matrix. In the state called $|10\rangle$, a small part of the excitation is in the other transmon:
+
+```{code-cell} ipython3
+n_b = frame.lambdify([omega_1, omega_2, alpha, g], bosons=3, operator=Dagger(b) * b)
+n_b(4.4, 5.0, 0.25, 0.01)[3, 3]
+```
+
+(qutip)=
+## Simulations with QuTiP
+
+The matrices become QuTiP objects with the dimensions of the subspaces and modes:
+
+```python
+import qutip
+
+dims = [[3, 3], [3, 3]]
+H = qutip.Qobj(H_eff(4.4, 5.0, 0.25, 0.01), dims=dims)
+observable = qutip.Qobj(n_b(4.4, 5.0, 0.25, 0.01), dims=dims)
+result = qutip.sesolve(H, qutip.basis([3, 3], [1, 0]), np.linspace(0, 100, 201), e_ops=[observable])
+```
+
+(jax)=
+## Derivatives with JAX
+
+With `modules="jax"` the function can be differentiated and compiled, for example for fits. This is how the energy of $|10\rangle$ changes with $\omega_1$:
+
+```python
+import jax
+
+H_jax = frame.lambdify([omega_1, omega_2, alpha, g], bosons=3, modules="jax")
+slope = jax.grad(lambda omega: H_jax(omega, 5.0, 0.25, 0.01)[3, 3])(4.4)
+```
+
+**See also:** [](../examples/I3_ZZ_interaction_from_formula_to_numbers.ipynb) compares these results with exact numerics.

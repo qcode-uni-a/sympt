@@ -287,7 +287,7 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
     Computes the anti-Hermitian part Eta of the transformation at one order.
 
     Eta is chosen so that its commutator with the zeroth-order Hamiltonian cancels the terms to eliminate,
-    [H0, Eta] = P_: each matrix element of each MulGroup of `P_` is divided by its energy denominator.
+    ``[H0, Eta] = P_``: each matrix element of each MulGroup of `P_` is divided by its energy denominator.
 
     Parameters
     ----------
@@ -1194,11 +1194,12 @@ class EffectiveFrame:
             The maximum perturbative order to solve for (default is 2).
         method : str, optional
             The method, in upper or lower case (default is "SW"):
-                - "SW"  : Schrieffer-Wolff transformation: eliminates `V`; `V` is required.
-                - "FD"  : Full diagonalization: eliminates every off-diagonal term; `V`, if given, is added to `H`
-                  and `mask` is ignored.
-                - "ACE" : Arbitrary coupling elimination (least action): eliminates the couplings selected by
-                  `mask`; `V`, if given, is added to `H`.
+
+            - "SW"  : Schrieffer-Wolff transformation: eliminates `V`; `V` is required.
+            - "FD"  : Full diagonalization: eliminates every off-diagonal term; `V`, if given, is added to `H`
+              and `mask` is ignored.
+            - "ACE" : Arbitrary coupling elimination (least action): eliminates the couplings selected by
+              `mask`; `V`, if given, is added to `H`.
         mask : Block or Blocks, optional
             The couplings to eliminate, required for "ACE" and ignored otherwise. Its Hermitian conjugate is
             added automatically, and its subspaces must be in the order of the frame's (default is None).
@@ -1555,14 +1556,15 @@ class EffectiveFrame:
         return_form : str, optional
             The form of the result. The default (None) is 'matrix' if `H` was given as a matrix without
             subspaces, 'operator' otherwise.
-                - 'operator': a sympy expression in the finite operators (RDOperator) and bosonic operators. A
-                  matrix Hamiltonian larger than 1x1 without subspaces gets a finite subspace named "f" for this.
-                - 'matrix': an immutable sympy matrix on the finite subspaces, whose elements can contain bosonic
-                  operators (a scalar for a 1x1 Hamiltonian without subspaces). `sympy.Matrix(H)` makes a copy that
-                  can be changed.
-                - 'dict_operator': a dict {bosonic operators (1 if none): finite part in operator form}.
-                - 'dict_matrix': a dict {bosonic operators (1 if none): finite part as a Matrix}.
-                - 'dict': 'dict_operator' or 'dict_matrix', following the default form.
+
+            - 'operator': a sympy expression in the finite operators (RDOperator) and bosonic operators. A
+              matrix Hamiltonian larger than 1x1 without subspaces gets a finite subspace named "f" for this.
+            - 'matrix': an immutable sympy matrix on the finite subspaces, whose elements can contain bosonic
+              operators (a scalar for a 1x1 Hamiltonian without subspaces). `sympy.Matrix(H)` makes a copy that
+              can be changed.
+            - 'dict_operator': a dict {bosonic operators (1 if none): finite part in operator form}.
+            - 'dict_matrix': a dict {bosonic operators (1 if none): finite part as a Matrix}.
+            - 'dict': 'dict_operator' or 'dict_matrix', following the default form.
 
         Returns
         -------

@@ -41,6 +41,7 @@ SymPT is a symbolic perturbative transformation tool built to help researchers a
 - **Symbolic Computation**: Powered by `sympy`, enabling exact symbolic results for quantum systems.
 - **Customizable Input**: Define Hamiltonians and operators with ease using symbolic expressions.
 - **Flexible Output**: Obtain results in operator, matrix, or dictionary forms.
+- **From Formulas to Numbers**: Energies, ZZ interactions, dispersive shifts and anharmonicities, and fast numerical functions for sweeps, fits and simulations ([guide](https://qcode-uni-a.github.io/sympt/guide/numbers.html)).
 - **Efficient Algorithms**: Leverages caching and optimized partitioning for nested commutator calculations.
 
 ---
@@ -242,6 +243,7 @@ supported dependencies, and runs every example notebook):
 pip install -e . --group test        # or: uv pip install -e . --group test
 pytest
 pip install --group examples         # the example notebooks
+pip install --group docs             # the documentation: sphinx-build docs docs/_build
 pytest --nbmake examples
 ```
 
