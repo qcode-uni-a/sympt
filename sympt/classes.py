@@ -93,7 +93,7 @@ from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.compat import warn_renamed
-from sympt.shorten import Shortener
+from sympt.shorten import current_shortener
 
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
@@ -631,9 +631,9 @@ class Block:
             fin_true = sp_elementwise(fin, self.fin)
             # Apply the mask to the negation of the finite part.
             fin_false = sp_elementwise(fin, self.fin_not)
-            return Expression(np_array([MulGroup(fin_true, expr.inf, expr.delta, expr.Ns)], dtype=object)), Expression(
-                np_array([MulGroup(fin_false, expr.inf, expr.delta, expr.Ns)], dtype=object)
-            )
+            time_dependent = expr.is_time_dependent
+            inside, outside = expr.with_fn(fin_true, time_dependent), expr.with_fn(fin_false, time_dependent)
+            return Expression([inside]), Expression([outside])
 
     def __add__(self, other: Block | Blocks | Literal[0]) -> Block | Blocks:
         """
@@ -762,10 +762,12 @@ class Expression:
         raise ValueError("Invalid type for addition.")
 
     @overload
-    def simplify(self, return_dict: Literal[False] = False) -> Expression: ...
+    def simplify(self, return_dict: Literal[False] = False, shorten: bool = True) -> Expression: ...
     @overload
-    def simplify(self, return_dict: bool) -> Expression | dict[tuple[tuple, tuple], Matrix]: ...
-    def simplify(self, return_dict: bool = False) -> Expression | dict[tuple[tuple, tuple], Matrix]:
+    def simplify(self, return_dict: bool, shorten: bool = True) -> Expression | dict[tuple[tuple, tuple], Matrix]: ...
+    def simplify(
+        self, return_dict: bool = False, shorten: bool = True
+    ) -> Expression | dict[tuple[tuple, tuple], Matrix]:
         """
         Simplifies the expression: merges the multiplicative groups that have the same infinite part and deltas,
         adding their `fn` matrices, and multiplies matrix elements out where that makes them shorter.
@@ -774,6 +776,8 @@ class Expression:
         ----------
         return_dict : bool, optional
             If True, returns a dictionary of simplified groups instead of an Expression object. Default is False.
+        shorten : bool, optional
+            If False, the groups are only merged. Default is True.
 
         Returns
         -------
@@ -792,22 +796,22 @@ class Expression:
         # Each element is added up once: adding the matrices one by one rebuilt the growing sums every time
         # (quadratic in the number of terms). The result is the same.
         result_dict = {}
-        shortener = Shortener()
+        shortener = current_shortener()
         for key, groups in merged.items():
             fn = groups[0].fn
             if len(groups) > 1:
                 elements = zip(*[group.fn.flat() for group in groups])
                 fn = Matrix(fn.rows, fn.cols, [Add(*[e for e in element if e is not S.Zero]) for element in elements])
-            result_dict[key] = fn.applyfunc(shortener.shorten)
+            result_dict[key] = fn.applyfunc(shortener.shorten) if shorten else fn
 
         if return_dict:
             # Return the dictionary of simplified groups.
             return result_dict
 
-        Ns = self.expr[0].Ns
+        Ns, kind = self.expr[0].Ns, type(self.expr[0])
         return Expression(
             [
-                MulGroup(fn, np_array(inf), np_array(delta), Ns, any(g.is_time_dependent for g in merged[inf, delta]))
+                kind(fn, np_array(inf), np_array(delta), Ns, any(g.is_time_dependent for g in merged[inf, delta]))
                 for (inf, delta), fn in result_dict.items()
             ]
         )
@@ -1014,7 +1018,7 @@ class MulGroup(Expr):
         fn: Matrix | Expr | complex,
         inf: np_ndarray | list[Any] = [1],
         delta: np_ndarray | list[Any] = [0],
-        Ns: Any = np_ndarray,
+        Ns: np_ndarray | None = None,
         time_dependent: bool | None = None,
     ) -> Any:
         """
@@ -1028,8 +1032,7 @@ class MulGroup(Expr):
         delta : ndarray, optional
             The shift or offset from the diagonal of each bosonic subspace. Default is [0].
         Ns : ndarray, optional
-            A NumPy array representing the number operators for each bosonic subspace. Default is the class
-            `numpy.ndarray` itself (not an array).
+            A NumPy array representing the number operators for each bosonic subspace. Default is an empty one.
         time_dependent : bool, optional
             False if `fn` is known not to contain the time `t`, such as a product of groups without it. Default is
             None: `fn` is searched for it (which took up to half of the solving time when done for every group).
@@ -1047,6 +1050,7 @@ class MulGroup(Expr):
             fn = MutableDenseMatrix([fn])
         inf = np_array(inf, dtype=object) if isinstance(inf, list) else inf
         delta = np_array(delta) if isinstance(delta, list) else delta
+        Ns = np_empty(0, dtype=object) if Ns is None else Ns
         obj = Expr.__new__(cls, fn, inf, delta, Ns)  # ty: ignore[invalid-argument-type]  (arrays as arguments)
         obj.is_time_dependent = time_dependent is not False and fn.has(t)
         obj._fn_has_bosons = None
@@ -1060,8 +1064,12 @@ class MulGroup(Expr):
             self._fn_has_bosons = self.fn.has(BosonOp)
         return self._fn_has_bosons
 
+    def with_fn(self, fn: Matrix, time_dependent: bool | None = None) -> Any:
+        """Returns the same operators with another matrix (0 if it is zero)."""
+        return type(self)(fn, self.inf, self.delta, self.Ns, time_dependent)
+
     def __neg__(self) -> Any:
-        return MulGroup(-self.fn, self.inf, self.delta, self.Ns, self.is_time_dependent)
+        return self.with_fn(-self.fn, self.is_time_dependent)
 
     def __add__(self, other: Any) -> Any:
         """
@@ -1079,7 +1087,7 @@ class MulGroup(Expr):
             otherwise an `Expression` with both terms.
         """
         if isinstance(other, MulGroup) and np_all(other.inf == self.inf):
-            return MulGroup(self.fn + other.fn, self.inf, self.delta, self.Ns)
+            return self.with_fn(self.fn + other.fn, self.is_time_dependent or other.is_time_dependent)
         if isinstance(other, Expression):
             # Other is a numpy array of MulGroups -> Expression
             return other + self
@@ -1122,7 +1130,8 @@ class MulGroup(Expr):
         if isinstance(other, Expression):
             # term by term: `self * other.expr` would take the whole array for a scalar factor
             return Expression(np_array([self * term for term in other.expr], dtype=object))
-        return MulGroup(self.fn * other, self.inf, self.delta, self.Ns)
+        time_dependent = self.is_time_dependent or None if has_time(other) else self.is_time_dependent
+        return self.with_fn(self.fn * other, time_dependent)
 
     def __rmul__(self, other: Any) -> Any:
         return self.__mul__(other)
@@ -1144,8 +1153,8 @@ class MulGroup(Expr):
             A new `MulGroup` representing the derivative of the current group, or ``S.Zero``.
         """
         if not self.is_time_dependent:
-            return MulGroup(0, self.inf, self.delta, self.Ns)
-        return MulGroup(derivative(self.fn, theta), self.inf, self.delta, self.Ns)
+            return S.Zero
+        return self.with_fn(derivative(self.fn, theta))
 
     def dagger(self) -> Any:
         """
@@ -1183,7 +1192,7 @@ class MulGroup(Expr):
         MulGroup
             A new `MulGroup` object with the substitutions applied.
         """
-        return MulGroup(substitute(self.fn, substitutions), self.inf, self.delta, self.Ns)
+        return self.with_fn(substitute(self.fn, substitutions))
 
     def is_diagonal(self) -> bool:
         """
@@ -1778,12 +1787,17 @@ class RDSymbol(Symbol):
         return super()._hashable_content() + (self._order,)
 
 
+def has_time(factor: Any) -> bool:
+    """Whether a scalar factor contains the time `t`."""
+    return isinstance(factor, Basic) and factor.has(t)
+
+
 def derivative(fn: Matrix, x: Symbol) -> Matrix:
     """
     ``fn.diff(x)``, about 20 times faster for the solver's nested sums and products.
 
-    The same parts occur many times in them: each is differentiated once. The rules for sums, products and
-    exponentials are written out, in the form that sympy gives them; anything else is left to sympy.
+    The same parts occur many times in them: each is differentiated once. The rules for sums, products, powers
+    and exponentials are written out, in the form that sympy gives them; anything else is left to sympy.
 
     Parameters
     ----------
@@ -1811,6 +1825,8 @@ def derivative(fn: Matrix, x: Symbol) -> Matrix:
             result = Add(*[Mul(*e.args[:i], part, *e.args[i + 1 :]) for i, part in parts if part != 0])
         elif isinstance(e, sp_exp):
             result = diff(e.args[0]) * e
+        elif isinstance(e, Pow) and not e.exp.has(x):
+            result = e * (diff(e.base) * e.exp / e.base)
         else:
             result = e.diff(x) if e.has(x) else S.Zero
         known[e] = result
@@ -1879,7 +1895,7 @@ def get_matrix(term_finite: Iterable[Any], subspaces: Iterable[RDBasis]) -> Matr
         finite_operators[subspace] *= operator.matrix**exponent
 
     # Create the finite matrix by taking the kronecker product of the finite operators
-    return kronecker_product(*list(finite_operators.values()))
+    return Matrix(kronecker_product(*finite_operators.values()))
 
 
 hbar = RDSymbol("hbar", order=0, positive=True, real=True, overwrite=True)

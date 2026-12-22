@@ -6,7 +6,7 @@ import pytest
 import sympy as sp
 
 from sympt import BosonOp, Dagger, RDSymbol, t
-from sympt.shorten import NotShortened, Shortener
+from sympt.shorten import NotShortened, Shortener, current_shortener, shared_shortener
 
 a, b = BosonOp("a"), BosonOp("b")
 N, M = Dagger(a) * a, Dagger(b) * b
@@ -90,6 +90,28 @@ def test_number_operators_keep_their_order() -> None:
 def test_infinities_do_not_cancel() -> None:
     expression = sp.Add(x * (sp.zoo + y), sp.Mul(-x, sp.zoo + y, evaluate=False), evaluate=False)
     assert Shortener().shorten(expression) is expression
+
+
+def test_wasted_work_is_limited() -> None:
+    # nothing cancels: after some attempts it stops trying, until something is gained
+    shortener = Shortener()
+    symbols = sp.symbols("d:12")
+    for i in range(12):
+        long = sp.Mul(*[sum(symbols) + i + j for j in range(2)]) * (symbols[0] + symbols[i])
+        assert shortener.shorten(long) is long
+    assert 0 <= shortener.budget < 300
+    budget = shortener.budget
+    assert shortener.shorten((x + y) * (x - y) * w - x**2 * w + y**2 * w) == 0
+    assert shortener.budget > budget
+    # and every result is remembered
+    assert shortener.shorten(long) is long
+
+
+def test_one_shortener_for_a_solve() -> None:
+    assert current_shortener() is not current_shortener()
+    with shared_shortener() as shared:
+        assert current_shortener() is current_shortener() is shared
+    assert current_shortener() is not shared
 
 
 def test_what_stays_as_it_is() -> None:

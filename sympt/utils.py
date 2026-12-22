@@ -670,10 +670,12 @@ def separate_diagonal_off_diagonal(expr: Expression) -> tuple[Expression, Expres
 
     for group in mul_groups[deltas]:
         diagonal_fn = sp_diag(*group.fn.diagonal())
-        off_diagonal_fn = (group.fn - diagonal_fn).expand()
+        off_diagonal_fn = group.fn.copy()
+        for i in range(group.fn.rows):
+            off_diagonal_fn[i, i] = S.Zero
 
-        diagonal_expr += MulGroup(diagonal_fn, group.inf, group.delta, group.Ns)
-        not_diagonal_expr += MulGroup(off_diagonal_fn, group.inf, group.delta, group.Ns)
+        diagonal_expr += group.with_fn(diagonal_fn, group.is_time_dependent)
+        not_diagonal_expr += group.with_fn(off_diagonal_fn, group.is_time_dependent)
 
     return not_diagonal_expr, diagonal_expr
 
@@ -998,6 +1000,12 @@ def get_perturbative_expression(
     return result
 
 
+@lru_cache(maxsize=2**12)
+def frequency_of(exponential: Any) -> Any:
+    """Returns the factor multiplying the time in the exponent of an exponential (it contains t if there is none)."""
+    return exponential.args[0].diff(t)
+
+
 def extract_frequencies(term: Expr) -> Expr | int:
     """
     Returns the factor multiplying the time t in the exponent of a time-dependent term.
@@ -1021,11 +1029,13 @@ def extract_frequencies(term: Expr) -> Expr | int:
         If the term depends on t in another way (such as t * x or t * exp(I * omega * t)).
     """
     frequency = 0
-    factors: Any = Mul.make_args(sp_factor_terms(term))
+    factors = Mul.make_args(term)
+    if any(factor.has(t) and not isinstance(factor, exp) for factor in factors):
+        factors = Mul.make_args(sp_factor_terms(term))
     for factor in factors:
         if not factor.has(t):
             continue
-        rate = factor.args[0].diff(t) if isinstance(factor, exp) else t
+        rate = frequency_of(factor) if isinstance(factor, exp) else t
         if rate.has(t):
             # not a periodic drive, and treating it as static would be wrong
             raise ValueError(f"The time dependence of {term} is not of the form exp(I*omega*t): not supported.")
