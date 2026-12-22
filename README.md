@@ -192,6 +192,7 @@ So `rotate(H)` is not the effective Hamiltonian of a driven system. Without a dr
   - `.solve()`: Perform the transformation. Returns the frame: `frame.solve(max_order=2).get_H()`.
   - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
   - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
+  - `.energy({a: 1, spin: 0})`, `.interaction(a, b)`: The energy of a state, and how two excitations shift each other: ZZ, cross-Kerr or the dispersive shift 2χ. `.interaction(a, a)` is the anharmonicity.
   - `.project_bosons(n)`: The effective Hamiltonian with `n` bosons, ⟨n|H_eff|n⟩ (`0`, a symbol, or `{a: 1, b: 0}` for several modes).
   - `.rotate(O)`: What an operator looks like in the effective frame, U O U†. For the effective Hamiltonian use `.get_H()`: if the Hamiltonian is driven, it has an additional term (see Example 3).
 
