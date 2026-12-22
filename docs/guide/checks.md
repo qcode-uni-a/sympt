@@ -16,6 +16,10 @@ Declare the symbols with `real=True` or `positive=True`. The result is right if 
 
 A coupling is more than 0.1 times the energy gap between its two states. This is only checked if `symbol_values` has a value for every symbol, and for states with few bosons. If the states are close to a resonance, keep their coupling: use `method="ACE"` with a mask that leaves it out. For a drive close to a resonance, write the Hamiltonian in the rotating frame first.
 
+## "Perturbation theory doesn't work well for these values"
+
+`check` found that higher orders don't bring the energies closer to the exact ones. The advice is the same.
+
 ## "It is impossible to decouple the state ..."
 
 Two states with the same energy are coupled. Perturbation theory can't eliminate this coupling; keep it with a mask.

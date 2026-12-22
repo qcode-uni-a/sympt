@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import cache
 from importlib import import_module
-from math import factorial, prod, sqrt
+from math import factorial, inf, prod, sqrt
 from typing import Any
 
 import numpy as np
@@ -13,6 +13,12 @@ from sympy import Integer, S, lambdify
 
 from sympt.classes import Expression, hbar
 from sympt.number_form import EPSILON, MODES, value_at
+
+# sympy can't write its infinity as numpy code
+INFINITE = {S.ComplexInfinity: S.NaN}
+
+# `largest_errors` compares the states with up to this number of bosons in each mode.
+FEW = 1
 
 
 def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[int], modules: str) -> Callable:
@@ -50,8 +56,8 @@ def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[
 
     missing = {x for element in elements for x in element.free_symbols} - {*Ns, *args}
     if missing:
-        raise ValueError(f"These symbols need a value: {', '.join(sorted(map(str, missing)))}. Add them to `args`.")
-    function = lambdify([*Ns, *args], elements, modules=modules, cse=True)
+        raise ValueError(f"These symbols need a value: {', '.join(sorted(map(str, missing)))}.")
+    function = lambdify([*Ns, *args], [e.xreplace(INFINITE) for e in elements], modules=modules, cse=True)
     xp = import_module("jax.numpy" if modules == "jax" else modules)
 
     @cache
@@ -59,7 +65,7 @@ def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[
         """The formula of one element for one state, with its numbers of bosons, and its factor."""
         k, n = divmod(place - 1, size)
         numbers = {N: Integer(m) for N, m in zip(Ns, states[:, n])}
-        return lambdify(args, elements[k].xreplace(numbers), modules=modules), factors[k][n]
+        return lambdify(args, value_at(elements[k], numbers).xreplace(INFINITE), modules=modules), factors[k][n]
 
     def matrix(*values: Any) -> Any:
         values = xp.broadcast_arrays(*[1.0 * xp.asarray(value)[..., None] for value in values]) if values else ()
@@ -79,3 +85,45 @@ def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[
         return result[..., places]
 
     return matrix
+
+
+def largest_errors(full: Any, effective: Sequence[Any], U: Any, bosons: Sequence[int]) -> tuple[list[float], float]:
+    """
+    Compares the energies of effective Hamiltonians with the exact ones, for the states with few bosons.
+
+    Each effective state is transformed back with `U`, and compared with the exact state that it overlaps most with.
+
+    Parameters
+    ----------
+    full, U : ndarray
+        The matrices of the Hamiltonian and of the transformation.
+    effective : list of ndarray
+        The matrices of the effective Hamiltonians.
+    bosons : list of int
+        The number of states of each mode.
+
+    Returns
+    -------
+    errors : list of float
+        The largest error for each effective Hamiltonian; infinite if one of these states is at a resonance.
+    edge : float
+        The largest part of the exact states that is in the last state of a mode, where the matrices are cut off.
+    """
+    numbers = np.indices(bosons).reshape(len(bosons), prod(bosons))
+    dim = len(full) // numbers.shape[1]
+    few = np.tile((numbers <= FEW).all(axis=0), dim)
+    last = np.tile((numbers == np.reshape(bosons, (-1, 1)) - 1).any(axis=0), dim)
+    energies, states = np.linalg.eigh(full)
+    errors, edge = [], 0.0
+    for matrix in effective:
+        finite = np.isfinite(matrix).all(axis=1)
+        if not finite[few].all():
+            errors.append(inf)
+            continue
+        values, vectors = np.linalg.eigh(matrix[np.ix_(finite, finite)])
+        compared = (abs(vectors[few[finite]]) ** 2).sum(axis=0) > 0.5
+        overlaps = abs(states.conj().T @ U.conj().T[:, finite] @ vectors[:, compared])
+        partners = overlaps.argmax(axis=0)
+        errors.append(float(abs(energies[partners] - values[compared]).max()))
+        edge = max(edge, float((abs(states[last][:, partners]) ** 2).sum(axis=0).max()))
+    return errors, edge

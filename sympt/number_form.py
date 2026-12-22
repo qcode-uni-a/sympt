@@ -152,7 +152,17 @@ def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
     Expr
         The value, infinite if an energy denominator vanishes.
     """
-    value = element.xreplace(occupations)
+    values: dict[Any, Any] = dict(occupations)
+
+    def evaluate(part: Any) -> Any:
+        if part not in values:
+            args = [evaluate(arg) for arg in part.args]
+            # a factor 0 removes a transition that doesn't exist, also if its energy gap is 0
+            is_zero = part.is_Mul and any(arg == 0 for arg in args)
+            values[part] = S.Zero if is_zero else part.func(*args) if args else part
+        return values[part]
+
+    value = evaluate(element)
     return cancel(value).xreplace({EPSILON: S.Zero}) if value.has(EPSILON) else value
 
 

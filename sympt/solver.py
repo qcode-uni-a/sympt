@@ -49,6 +49,8 @@ from typing import Any, Literal, NoReturn, overload
 from numpy import all as np_all
 from numpy import any as np_any
 from numpy import array as np_array
+from numpy import eye as np_eye
+from numpy import nan_to_num as np_nan_to_num
 from numpy import ndarray as np_ndarray
 from numpy import nonzero as np_nonzero
 from numpy import prod as np_prod
@@ -105,6 +107,7 @@ from sympt.input_checks import (
     check_hermitian,
     refuse_unknown_operators,
     strongest_coupling,
+    warn,
     warn_of_strong_coupling,
 )
 from sympt.logging_config import setup_logger
@@ -117,8 +120,8 @@ from sympt.number_form import (
     to_number_form,
     value_at,
 )
-from sympt.numerical import matrix_function
-from sympt.shared_parts import forget_parts
+from sympt.numerical import largest_errors, matrix_function
+from sympt.shared_parts import forget_parts, replaced
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
     P,
@@ -772,6 +775,9 @@ class EffectiveFrame:
 
     get_H(return_form=None):
         Returns the effective Hamiltonian.
+
+    check(values=None, bosons=10):
+        Compares the energies with exact ones.
 
     energy(state=None, order=None):
         Returns the energy of a state.
@@ -1716,6 +1722,80 @@ class EffectiveFrame:
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(Converted(self.__S, extract_ns), return_form, cache_attrs, "S", "S_corrections")
 
+    def check(
+        self, values: Mapping[Any, Any] | None = None, bosons: int | Mapping[BosonOp, int] = 10
+    ) -> dict[int, float]:
+        """
+        Compares the energies of the effective Hamiltonian with exact ones, from a numerical diagonalization.
+
+        If perturbation theory works for these values, the errors fall from order to order.
+
+        Parameters
+        ----------
+        values : dict, optional
+            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet. `hbar` is 1 unless it is one of them.
+        bosons : int or dict, optional
+            The number of states of every mode in the diagonalization, or ``{a: 10, b: 5}`` (default is 10). States with
+            up to 1 boson in each mode are compared.
+
+        Returns
+        -------
+        dict
+            ``{order: error}``: the largest error of an energy, for the effective Hamiltonian up to this order.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If the Hamiltonian is driven, which isn't supported, if a symbol has no value, or if `bosons` lacks a mode.
+
+        Warns
+        -----
+        UserWarning
+            If the last two orders don't at least halve the error, or if `bosons` is too small for exact energies.
+
+        Examples
+        --------
+        >>> frame.solve(max_order=4, method="FD").check({omega_1: 4.4, omega_2: 5, alpha: 0.25, g: 0.01})
+        {0: 0.00034, 1: 0.00034, 2: 6.4e-07, 3: 6.4e-07, 4: 1.7e-09}  # rounded
+        """
+        solved_order = self.__check_solved()
+        if self.__do_time_dependent:
+            raise ValueError("`check` can't compare driven Hamiltonians yet.")
+        numbers = self.__numbers_of_states(bosons)
+        numerical = {symbol: sympify(value) for symbol, value in (values or {}).items()}
+
+        def matrix(operator: Expression) -> Any:
+            groups = [group.with_fn(replaced(group.fn, numerical)) for group in merged(operator).expr]
+            groups = [group for group in groups if group != 0]
+            return matrix_function(Expression(groups), [], numbers, "numpy")() if groups else 0
+
+        full = matrix(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()))
+        orders = [matrix(self.__Hs_final.get(k, Expression())) for k in range(solved_order + 1)]
+        effective = [sum(orders[: k + 1]) for k in range(solved_order + 1)]
+        # the first order of U is enough to find the state that belongs to an effective one
+        U = np_eye(len(full)) + np_nan_to_num(matrix(self.__Up.get(1, Expression())), posinf=0, neginf=0)
+        errors, edge = largest_errors(full, effective, U, numbers)
+
+        if edge > 1e-6:
+            warn(f"The exact energies need more than {bosons} states for each mode: increase `bosons`.")
+        elif solved_order > 1 and errors[-1] >= max(errors[-3] / 2, 1e-12 * abs(full).max()):
+            warn(
+                "Perturbation theory doesn't work well for these values: the largest error of an energy is "
+                f"{errors[-3]:.2g} at order {solved_order - 2} and {errors[-1]:.2g} at order {solved_order}. The couplings "
+                "are too strong or close to a resonance."
+            )
+        return dict(enumerate(errors))
+
+    def __numbers_of_states(self, bosons: int | Mapping[BosonOp, int]) -> list[int]:
+        """Returns the number of states for each mode, from one for all or a dict."""
+        modes = [mode_of(N) for N in self.__structure]
+        numbers = bosons if isinstance(bosons, Mapping) else dict.fromkeys(modes, bosons)
+        if set(numbers) != set(modes):
+            raise ValueError(f"`bosons` must have a number for each mode: {modes}, not {list(numbers)}.")
+        return [numbers[a] for a in modes]
+
     def energy(self, state: Mapping[BosonOp | RDBasis, int] | int | None = None, order: int | None = None) -> Expr:
         """
         Returns the energy of a state, if the effective Hamiltonian is diagonal in it.
@@ -1966,15 +2046,12 @@ class EffectiveFrame:
         >>> qutip.Qobj(H(5, 0.05), dims=[[2, 10], [2, 10]])  # for a spin and one mode
         """
         solved_order = self.__check_solved()
-        modes = [mode_of(N) for N in self.__structure]
-        numbers = bosons if isinstance(bosons, Mapping) else dict.fromkeys(modes, bosons)
-        if set(numbers) != set(modes):
-            raise ValueError(f"`bosons` must have a number for each mode: {modes}, not {list(numbers)}.")
+        numbers = self.__numbers_of_states(bosons)
         if operator is None:
             expression = merged(sum(self.__Hs_final.values(), Expression()))
         else:
             expression = self.__rotated(operator, solved_order)
-        return matrix_function(expression, args, [numbers[a] for a in modes], modules)
+        return matrix_function(expression, args, numbers, modules)
 
     @overload
     def rotate(
