@@ -56,7 +56,7 @@ jobs:
         uv pip install --no-deps .
         uv pip install -c requirements.txt --group test
     - name: Versions
-      run: uv pip list | grep -iE '^(ipython|multimethod|numpy|sympy|tqdm|colorama) '
+      run: uv pip list | grep -iE '^(ipython|numpy|sympy|tqdm|colorama) '
     - name: Test with pytest
       run: pytest
 

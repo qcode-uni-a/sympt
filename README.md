@@ -73,7 +73,7 @@ pip install .
 SymPT depends on Python 3.11+ and the following libraries:
 - `sympy`: For symbolic computations.
 - `numpy`: For matrix operations.
-- `tqdm`, `colorama`, `multimethod`, `ipython`: For progress bars, colored messages, dispatch and display.
+- `tqdm`, `colorama`, `ipython`: For progress bars, colored messages and display.
 - (Optional) `matplotlib`: For visualizing results.
 
 ---

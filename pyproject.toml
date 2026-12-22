@@ -20,7 +20,6 @@ classifiers = [
 ]
 dependencies = [
     "ipython>=8.20",
-    "multimethod>=2.0",
     "numpy>=2.0",
     "sympy>=1.13.3",
     "tqdm>=4.66",
@@ -72,7 +71,5 @@ ban-relative-imports = "all"
 known-first-party = ["sympt"]
 
 [tool.ruff.lint.per-file-ignores]
-# multimethod registers each version of a function by defining it again
-"sympt/utils.py" = ["F811"]
 # the examples are physics: short names like `l`, small lambdas
 "examples/*" = ["E731", "E741"]

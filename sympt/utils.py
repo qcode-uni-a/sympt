@@ -15,28 +15,27 @@ and helpers for the solver and for displaying results.
 
 Functions:
 ----------
-1. `register_each`: Registers one function on a multimethod for each of several types.
-2. `get_order`: Determines the perturbative order and the kind (finite, infinite, other) of a factor.
-3. `group_by_order`: Groups the terms of an expression or matrix by their perturbative order.
-4. `get_count_boson`: Returns how much a bosonic factor changes the boson number.
-5. `count_bosons`: Counts the net change of the boson number of each bosonic mode in a term.
-6. `count_bosonic_subspaces`: Gives each bosonic mode of a Hamiltonian an index.
-7. `domain_expansion`: Turns a term grouped by `group_by_order` into a `MulGroup`.
-8. `apply_substitutions`: Applies substitutions to the bosonic (infinite) part of an expression.
-9. `apply_commutation_relations`: Applies commutation relations to the bosonic (infinite) part of an expression.
-10. `extract_ns`: Rewrites bosonic operators so that number operators stand to the left.
-11. `separate_diagonal_off_diagonal`: Separates diagonal and off-diagonal terms in an expression.
-12. `get_block_mask`: Creates a mask selecting the couplings between different blocks.
-13. `memoized`: A memoization decorator for caching function results.
-14. `commutator`: Computes the commutator of two operators.
-15. `create_nest_commute`: Creates a memoized function for nested commutators.
-16. `display_dict`: Displays a dictionary of expressions in LaTeX.
-17. `group_by_operators`: Groups terms in an expression by quantum operators.
-18. `get_perturbative_expression`: Splits an expression into `Expression` objects by perturbative order.
-19. `extract_frequencies`: Returns the factor multiplying t in the exponent of a time-dependent term.
-20. `partitions`: Generates ordered tuples of integers that sum to n.
-21. `T`: Generates the ordered tuples of a given length of positive integers that sum to a given order.
-22. `P`: Generates the ordered tuples of positive integers of any length that sum to a given order.
+1. `get_order`: Determines the perturbative order and the kind (finite, infinite, other) of a factor.
+2. `group_by_order`: Groups the terms of an expression or matrix by their perturbative order.
+3. `get_count_boson`: Returns how much a bosonic factor changes the boson number.
+4. `count_bosons`: Counts the net change of the boson number of each bosonic mode in a term.
+5. `count_bosonic_subspaces`: Gives each bosonic mode of a Hamiltonian an index.
+6. `domain_expansion`: Turns a term grouped by `group_by_order` into a `MulGroup`.
+7. `apply_substitutions`: Applies substitutions to the bosonic (infinite) part of an expression.
+8. `apply_commutation_relations`: Applies commutation relations to the bosonic (infinite) part of an expression.
+9. `extract_ns`: Rewrites bosonic operators so that number operators stand to the left.
+10. `separate_diagonal_off_diagonal`: Separates diagonal and off-diagonal terms in an expression.
+11. `get_block_mask`: Creates a mask selecting the couplings between different blocks.
+12. `memoized`: A memoization decorator for caching function results.
+13. `commutator`: Computes the commutator of two operators.
+14. `create_nest_commute`: Creates a memoized function for nested commutators.
+15. `display_dict`: Displays a dictionary of expressions in LaTeX.
+16. `group_by_operators`: Groups terms in an expression by quantum operators.
+17. `get_perturbative_expression`: Splits an expression into `Expression` objects by perturbative order.
+18. `extract_frequencies`: Returns the factor multiplying t in the exponent of a time-dependent term.
+19. `partitions`: Generates ordered tuples of integers that sum to n.
+20. `T`: Generates the ordered tuples of a given length of positive integers that sum to a given order.
+21. `P`: Generates the ordered tuples of positive integers of any length that sum to a given order.
 
 Dependencies:
 -------------
@@ -51,7 +50,6 @@ from typing import Union
 
 # Third-party imports
 from IPython.display import Math, display
-from multimethod import multimethod
 from numpy import all as np_all
 from numpy import array as np_array
 from numpy import block as np_block
@@ -66,6 +64,7 @@ from sympy import (
     ImmutableDenseMatrix,
     Matrix,
     Mul,
+    Number,
     Pow,
     S,
     Symbol,
@@ -78,45 +77,12 @@ from sympy import (
 )
 from sympy import diag as sp_diag
 from sympy import factor_terms as sp_factor_terms
-from sympy.core.numbers import Float, Half, ImaginaryUnit, Integer, One, Pi, Rational
 from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
 # Local application/library imports
 from sympt.classes import Expression, MulGroup, RDOperator, RDSymbol, get_matrix, t
 from sympt.compat import warn_renamed
-
-
-def register_each(method, *types):
-    """
-    Registers one function on a multimethod for each of several types.
-
-    multimethod 2 turns a ``Union`` annotation into a class built on the types' common
-    base, and for sympy classes that base's metaclass clashes with it (TypeError:
-    metaclass conflict), so a function shared by several sympy types is registered
-    once per type instead. (Not ``method.register(tp)``: sympy classes have
-    ``__annotations__``, so register would take the class for the function.)
-
-    Parameters
-    ----------
-    method : multimethod
-        The multimethod to register the function on.
-    *types : type
-        The argument types to register the function for, one registration each.
-
-    Returns
-    -------
-    callable
-        A decorator that registers the decorated function and returns it unchanged.
-    """
-
-    def decorate(func):
-        for tp in types:
-            method[(tp,)] = func
-        return func
-
-    return decorate
-
 
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
@@ -127,218 +93,103 @@ def register_each(method, *types):
 """
 
 
-@multimethod
-def get_order(factor: RDOperator):
+def get_order(factor):
     """
-    Determines the order of a finite-dimensional operator.
+    Determines the perturbative order of a factor, and which kind of factor it is.
+
+    The order is carried by the symbols: numbers and operators have order 0. A power has the order of its base times
+    the exponent, a product the sum of the orders of its factors, and a sum the order shared by all its terms.
+    A sine has the order of its argument, the leading term of its Taylor expansion, while exponentials and cosines
+    start at 1 and have order 0. Any other function (log, tan, ...) has order 0 if it only depends on unperturbed
+    parameters.
 
     Parameters
     ----------
-    factor : RDOperator
-        The operator to evaluate.
+    factor : Expr, int, float or complex
+        The factor to evaluate.
 
     Returns
     -------
     tuple
-        ``(0, ('finite', None))``: operators have order 0, the perturbative order is carried by the symbols.
-    """
-    return 0, ("finite", None)
-
-
-@multimethod
-def get_order(factor: BosonOp):
-    """
-    Determines the order of a bosonic operator.
-
-    Parameters
-    ----------
-    factor : BosonOp
-        The bosonic operator to evaluate.
-
-    Returns
-    -------
-    tuple
-        ``(0, ('infinite', key))``, where ``key`` is the number operator ``Dagger(a) * a`` of the operator's mode.
-    """
-    key = Dagger(factor) * factor if factor.is_annihilation else factor * Dagger(factor)
-    return 0, ("infinite", key)
-
-
-@register_each(get_order, exp, cos, sin)
-def _get_order_function(factor):
-    """
-    Determines the order of an exponential, cosine or sine of a scalar expression.
-
-    The order is that of the leading term of the Taylor expansion: sin(x) = x - x^3/3! + ... has the order of
-    its argument, while exp(x) and cos(x) start at 1 and have order 0.
-
-    Parameters
-    ----------
-    factor : exp, cos or sin
-        The function to evaluate.
-
-    Returns
-    -------
-    tuple
-        The order and the classification ``('other', None)``.
+        The order and the kind of the factor: ``('finite', None)`` for a finite-dimensional operator,
+        ``('infinite', key)`` for a bosonic operator, where ``key`` is the number operator ``Dagger(a) * a`` of its
+        mode, and ``('other', None)`` for anything else. A power has the kind of its base.
 
     Raises
     ------
+    TypeError
+        If the factor is not a scalar expression or a number.
     ValueError
-        If the argument of the function contains operators.
+        If an exponential, sine, cosine, conjugate, sum or product contains operators (such as the base of
+        1/(a + x)), if a sum has terms of different orders, or if the factor is another function of perturbative
+        parameters (such as log(g)).
     """
-    order, (o_type, o_key) = get_order(factor.args[0])  # Taylor expansion of sin(x) = x - x^3/3! + x^5/5! - ...
-    if o_type != "other":
-        raise ValueError("Functions of operators are not yet supported.")
-    if isinstance(factor, sin):
-        return order, ("other", None)
-    return 0, ("other", None)
+    if isinstance(factor, (int, float, complex, Number)):
+        return 0, ("other", None)
+    if not isinstance(factor, Expr):
+        raise TypeError(f"The order of {factor} is not defined: it is a {type(factor).__name__}, not an expression.")
 
-
-@register_each(get_order, int, float, complex, Integer, Float, ImaginaryUnit, One, Rational, Half, Pi)
-def _get_order_number(factor):
-    """
-    Determines the order of a number.
-
-    Parameters
-    ----------
-    factor : int, float, complex or a sympy number (Integer, Float, I, One, Rational, Half, pi)
-        A numeric factor.
-
-    Returns
-    -------
-    tuple
-        ``(0, ('other', None))``.
-    """
-    return 0, ("other", None)
-
-
-@multimethod
-def get_order(factor: Pow):
-    """
-    Determines the order of a power expression.
-
-    Parameters
-    ----------
-    factor : Pow
-        A power expression to evaluate.
-
-    Returns
-    -------
-    tuple
-        The order of the base times the exponent, and the classification of the base.
-    """
-    base_order, (o_type, o_key) = get_order(factor.base)
-
-    return base_order * factor.exp, (o_type, o_key)
-
-
-@multimethod
-def get_order(factor: conjugate):
-    """
-    Determines the order of a conjugate expression.
-
-    Parameters
-    ----------
-    factor : conjugate
-        The conjugate expression to evaluate.
-
-    Returns
-    -------
-    tuple
-        The order and classification of the conjugated expression.
-
-    Raises
-    ------
-    ValueError
-        If the conjugated expression contains operators.
-    """
-    factor = factor.args[0]
-    if factor.has(Operator):
-        raise ValueError("Conjugates of operators are not yet supported.")
-    return get_order(factor)
-
-
-@multimethod
-def get_order(factor: Symbol):
-    """
-    Determines the order of a symbolic variable.
-
-    Parameters
-    ----------
-    factor : Symbol
-        The symbolic variable to evaluate.
-
-    Returns
-    -------
-    tuple
-        The order of the symbol (its ``order`` for an RDSymbol, 0 for any other Symbol) and the classification
-        ``('other', None)``.
-    """
     if isinstance(factor, RDSymbol):
         return factor.order, ("other", None)
-    return 0, ("other", None)
+    if isinstance(factor, Symbol):
+        return 0, ("other", None)
 
+    if isinstance(factor, RDOperator):
+        return 0, ("finite", None)
+    if isinstance(factor, BosonOp):
+        return 0, ("infinite", Dagger(factor) * factor if factor.is_annihilation else factor * Dagger(factor))
 
-@multimethod
-def get_order(expr: Expr):
-    """
-    Determines the order of an expression not covered by the other versions, such as the base of a power.
+    if isinstance(factor, (exp, cos, sin)):
+        order, (kind, _) = get_order(factor.args[0])
+        if kind != "other":
+            raise ValueError("Functions of operators are not yet supported.")
+        return order if isinstance(factor, sin) else 0, ("other", None)
 
-    A product has the sum of the orders of its factors; a sum has the order shared by all its terms; any other
-    function (log, tan, ...) has order 0 if it only depends on unperturbed parameters.
+    if isinstance(factor, Pow):
+        order, kind = get_order(factor.base)
+        return order * factor.exp, kind
 
-    Parameters
-    ----------
-    expr : Expr
-        The expression to evaluate.
+    if isinstance(factor, conjugate):
+        if factor.has(Operator):
+            raise ValueError("Conjugates of operators are not yet supported.")
+        return get_order(factor.args[0])
 
-    Returns
-    -------
-    tuple
-        The order and the classification ``('other', None)``.
+    # what remains is a sum or a product, such as the base of a power, or another function
+    operators = list(factor.atoms(BosonOp) | factor.atoms(RDOperator))
+    if operators:
+        raise ValueError(f"The Hamiltonian contains non-integer or non-positive powers of the operators {operators}.")
 
-    Raises
-    ------
-    ValueError
-        If the expression contains bosonic or finite operators (such as the base of 1/(a + x)), if it is a sum
-        of terms with different orders, or if it is another function of perturbative parameters (such as log(g)).
-    """
-    ops = list(expr.atoms(BosonOp) | expr.atoms(RDOperator))
-    if len(ops) > 0:
-        raise ValueError(f"The Hamiltonian contains non-integer or non-positive powers of the operators {ops}.")
+    if isinstance(factor, Mul):
+        return sum(get_order(arg)[0] for arg in factor.args), ("other", None)
 
-    if isinstance(expr, Mul):
-        return sum([get_order(op)[0] for op in expr.args]), ("other", None)
-
-    if isinstance(expr, Add):
-        orders = set([get_order(op)[0] for op in expr.args])
+    if isinstance(factor, Add):
+        orders = {get_order(arg)[0] for arg in factor.args}
         if len(orders) > 1:
             raise ValueError(
-                f"The Hamiltonian contains non-integer or non-positive powers of the sum of terms with different orders: {orders}. Thus, the order of {expr} is ambiguous."
+                f"The Hamiltonian contains non-integer or non-positive powers of the sum of terms with different orders: {orders}. Thus, the order of {factor} is ambiguous."
             )
-
         return orders.pop(), ("other", None)
-    # any other function (log, tan, ...): order 0 if it only depends on unperturbed parameters; of a perturbative
-    # parameter it has no single order (log(g) is not a power of g)
-    if all(get_order(symbol)[0] == 0 for symbol in expr.free_symbols):
+
+    # of a perturbative parameter, another function has no single order (log(g) is not a power of g)
+    if all(get_order(symbol)[0] == 0 for symbol in factor.free_symbols):
         return 0, ("other", None)
     raise ValueError(
-        f"The order of {expr} is not defined: it is a function of perturbative parameters. "
+        f"The order of {factor} is not defined: it is a function of perturbative parameters. "
         "Expand it in powers of them first (for example with sympy's series)."
     )
 
 
-@multimethod
-def group_by_order(expr: Expr):
+def group_by_order(expr):
     """
     Groups the terms of an expression by their perturbative order, splitting each term's factors into
     scalar factors, finite operators and bosonic (infinite) operators.
 
     Parameters
     ----------
-    expr : Expr
-        The expression to group. It is expanded first.
+    expr : Expr or Matrix
+        The expression to group. It is expanded first. The elements of a matrix are grouped one by one, and a
+        projector (a matrix of the same shape with a single 1 at the element's position) is appended to the 'other'
+        factors of their terms.
 
     Returns
     -------
@@ -349,7 +200,18 @@ def group_by_order(expr: Expr):
                   'infinite': {number_operator: [bosonic_factors]}}, ...]}
 
         The bosonic factors are grouped by the number operator of their mode, in the order they appear.
+
+    Raises
+    ------
+    TypeError
+        If `expr` is neither an expression nor a matrix.
     """
+    # matrices first: an ImmutableDenseMatrix is also an Expr
+    if isinstance(expr, (Matrix, ImmutableDenseMatrix)):
+        return _group_matrix_by_order(Matrix(expr))
+    if not isinstance(expr, Expr):
+        raise TypeError(f"Only expressions and matrices can be grouped by order, not {type(expr).__name__}.")
+
     terms = expr.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
     result = {}
     for term in terms:  # Iterate over the terms to group them by order
@@ -376,18 +238,13 @@ def group_by_order(expr: Expr):
     return result
 
 
-# ImmutableDenseMatrix is also an Expr: registered by its own class, it comes before the Expr version
-@register_each(group_by_order, Matrix, ImmutableDenseMatrix)
-def _group_by_order_matrix(expr):
+def _group_matrix_by_order(expr):
     """
-    Groups the terms of the elements of a matrix by their perturbative order.
-
-    Each non-zero element is grouped as with ``group_by_order`` for an expression, and a projector (a matrix of
-    the same shape with a single 1 at the element's position) is appended to the 'other' factors of its terms.
+    Groups the terms of the elements of a matrix by their perturbative order, for ``group_by_order``.
 
     Parameters
     ----------
-    expr : Matrix or ImmutableDenseMatrix
+    expr : Matrix
         The matrix to group.
 
     Returns
@@ -398,9 +255,6 @@ def _group_by_order_matrix(expr):
         {order: [{'other': [other_factors, projector], 'finite': [finite_operators],
                   'infinite': {number_operator: [bosonic_factors]}}, ...]}
     """
-    if isinstance(expr, ImmutableDenseMatrix):
-        expr = Matrix(expr)
-
     result = {}
     expr_non_zeros = np_nonzero(expr)
     for i, j in zip(*expr_non_zeros):
@@ -423,86 +277,37 @@ def _group_by_order_matrix(expr):
 """
 
 
-@multimethod
-def get_count_boson(factor: BosonOp):
+def get_count_boson(factor):
     """
-    Returns how much a bosonic operator changes the boson number.
+    Returns how much a factor changes the boson number.
 
     Parameters
     ----------
-    factor : BosonOp
-        The bosonic operator.
-
-    Returns
-    -------
-    int
-        +1 for a creation operator, -1 for an annihilation operator.
-    """
-    return (-1) ** factor.is_annihilation
-
-
-@multimethod
-def get_count_boson(factor: Pow):
-    """
-    Returns how much a power of a bosonic operator changes the boson number.
-
-    Parameters
-    ----------
-    factor : Pow
-        A power of a bosonic operator.
+    factor : Expr, int, float or complex
+        A bosonic operator, a power of one, or a factor without operators.
 
     Returns
     -------
     int or Expr
-        The count of the base times the exponent.
-    """
-    return get_count_boson(factor.base) * factor.exp
-
-
-@multimethod
-def get_count_boson(factor: conjugate):
-    """
-    Returns the boson count of a conjugate expression, which is that of the conjugated expression.
-
-    Parameters
-    ----------
-    factor : conjugate
-        The conjugate expression.
-
-    Returns
-    -------
-    int
-        The boson count of the conjugated expression.
+        +1 for a creation operator, -1 for an annihilation operator, the count of the base times the exponent for a
+        power, and 0 for a factor without operators.
 
     Raises
     ------
+    TypeError
+        If the factor is something else, such as a product of operators.
     ValueError
-        If the conjugated expression contains operators.
+        If the factor is a conjugate that contains operators.
     """
-    factor = factor.args[0]
-    if factor.has(Operator):
+    if isinstance(factor, BosonOp):
+        return -1 if factor.is_annihilation else 1
+    if isinstance(factor, Pow):
+        return get_count_boson(factor.base) * factor.exp
+    if isinstance(factor, conjugate) and factor.has(Operator):
         raise ValueError("Conjugates of operators are not yet supported.")
-    return get_count_boson(factor)
-
-
-@register_each(
-    get_count_boson, RDSymbol, int, float, complex, Integer, Float, ImaginaryUnit, One, Half, Rational, Pi, exp
-)
-def _get_count_boson_trivial(factor):
-    """
-    Returns a zero boson count for a factor without bosonic operators.
-
-    Parameters
-    ----------
-    factor : RDSymbol, int, float, complex, a sympy number (Integer, Float, I, One, Half, Rational, pi) or exp
-        The factor.
-
-    Returns
-    -------
-    int
-        The boson count (always 0).
-    """
-    return 0
+    if isinstance(factor, (int, float, complex)) or (isinstance(factor, Expr) and not factor.has(Operator)):
+        return 0
+    raise TypeError(f"Cannot count the bosons of {factor}: it is not a power of a bosonic operator.")
 
 
 def count_bosons(factors: dict, structure={}):
