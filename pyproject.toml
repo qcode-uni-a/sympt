@@ -21,7 +21,7 @@ dependencies = [
     "ipython>=8.20",
     "numpy>=2.0",
     "sympy>=1.13.3",
-    "tqdm>=4.66",
+    "tqdm>=4.66.3",
     "colorama>=0.4"
 ]
 description = "A solver for perturbative expansions in quantum systems"
@@ -44,7 +44,7 @@ requires = [
 version = {attr = "sympt.__version__"}
 
 # for development: `uv pip install -e . --group test`; the example notebooks run as tests
-# with `--group examples` and `pytest --nbmake examples` (F1 and F2 need LaTeX for plots)
+# with `--group examples` and `pytest --nbmake examples`
 [dependency-groups]
 test = ["pytest>=8"]
 benchmark = ["pytest>=8", "pytest-benchmark>=5"]
