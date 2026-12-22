@@ -8,7 +8,7 @@ authors:
   - family-names: Benito
     given-names: Mónica
 title: "SymPT: a comprehensive tool for automating effective Hamiltonian derivations"
-version: 1.5.0
+version: 1.5.1
 identifiers:
   - type: doi
     value: 10.48550/arXiv.2412.10240
