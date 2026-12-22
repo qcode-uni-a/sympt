@@ -31,6 +31,9 @@ def test_two_transmons() -> None:
     assert sp.simplify(frame.interaction(a, b) + zz) == 0
     assert frame.interaction(a, a, order=0) == -alpha and frame.interaction(a, b, order=0) == 0
     assert sp.simplify(frame.energy({a: 1}) - w1 - g**2 / (w1 - w2)) == 0 and frame.energy() == 0
+    # factored, so that the resonances can be seen
+    denominator = sp.denom(frame.interaction(a, b))
+    assert denominator.is_Mul and {abs(f.subs({w1: 9, w2: 5, alpha: 1})) for f in denominator.args} == {3, 5}
 
 
 def test_dispersive_shift_of_a_qubit() -> None:
@@ -62,6 +65,21 @@ def test_states_of_several_subspaces() -> None:
     H = W * sp.diag(0, 1, 10, 11, 20, 21)  # tau: 0, 10, 20; sigma: 0, 1
     frame = EffectiveFrame(H, h * sp.eye(6)[:, ::-1], [orbital, spin], verbose=False).solve(1, "FD")
     assert frame.energy({orbital: 2, spin: 1}, order=0) == 21 * W and frame.energy({orbital: 1}, order=0) == 10 * W
+
+
+def test_rows_of_a_matrix() -> None:
+    frame = EffectiveFrame(sp.diag(0, W, 3 * W), g * (sp.ones(3) - sp.eye(3)), verbose=False).solve(2, "FD")
+    assert frame.energy(1) == W + g**2 / (2 * W) and frame.energy(0) == frame.energy()
+    assert [frame.energy(row, order=0) for row in range(3)] == [0, W, 3 * W]
+    with pytest.raises(ValueError, match="states 0 to 2, not 3"):
+        frame.energy(3)
+
+
+def test_values_with_floats() -> None:
+    V = g * exchange(a, b)
+    values = {w1: 5.0, w2: 5.3, alpha: 0.25}
+    frame = EffectiveFrame(transmon(w1, a) + transmon(w2, b), V, symbol_values=values, verbose=False).solve(2, "FD")
+    assert float(frame.interaction(a, b).subs(g, 0.01)) == pytest.approx(4 * 0.25 * 1e-4 / (0.25**2 - 0.3**2))
 
 
 def test_errors() -> None:
