@@ -165,8 +165,12 @@ def test_extract_frequencies() -> None:
     w = RDSymbol("w_freq", order=0, positive=True)
     assert extract_frequencies(x) == 0
     assert extract_frequencies(x * sp.exp(sp.I * w * t)) == sp.I * w
+    # two drives: the frequencies add up (used to raise "please report it to the developers")
+    v = RDSymbol("v_freq", order=0, positive=True)
+    assert extract_frequencies(x * sp.exp(sp.I * w * t) * sp.exp(-sp.I * v * t)) == sp.I * w - sp.I * v
+    assert extract_frequencies(sp.exp(sp.I * (w * t + x))) == sp.I * w
     # t outside an exponential is not a periodic drive: an error, not 0 (static) or an IndexError
-    for term in (t * x, t * sp.exp(x)):
+    for term in (t * x, t * sp.exp(x), t * sp.exp(sp.I * w * t), sp.exp(sp.I * w * t**2)):
         with pytest.raises(ValueError, match="not of the form exp"):
             extract_frequencies(term)
 
