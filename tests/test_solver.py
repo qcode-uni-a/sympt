@@ -50,6 +50,14 @@ def test_two_level_energies_are_the_exact_series(two_level, method):
     assert set(frame.H_corrections) == {0, 2, 4}  # odd orders vanish
 
 
+def test_operators_with_coefficient_one(two_level):
+    # H = sz: the coefficient was Python's 1, not sympy's, and converting the result failed ('int' has no 'cancel')
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(sz, g * sx, subspaces=[Spin], verbose=False).solve(max_order=2)
+    assert sp.expand(frame.get_H() - (1 + g**2 / 2) * sz) == 0
+    assert frame.get_H(return_form="dict_operator").keys() == {1}
+
+
 def test_two_level_rotation(two_level):
     # U is unitary and takes H to H_eff = U H U^dagger, to the order solved
     Omega, g, Spin, sx, sz = two_level

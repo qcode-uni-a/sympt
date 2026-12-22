@@ -131,6 +131,13 @@ def test_group_by_operators_keeps_functions_already_on_the_left(modes):
     assert group_by_operators((N + x) ** -1 * ad * a + 2 * ad * a) == {ad * a: (N + x) ** -1 + 2}
 
 
+def test_group_by_operators_gives_sympy_objects(modes):
+    a, ad, b, bd, x = modes
+    grouped = group_by_operators(ad * a + x)
+    assert grouped == {ad * a: 1, 1: x}
+    assert all(isinstance(e, sp.Expr) for pair in grouped.items() for e in pair)
+
+
 def test_group_by_operators_refuses_functions_of_ladder_operators(modes):
     a, ad, b, bd, x = modes
     with pytest.raises(ValueError, match="not a function of number operators"):

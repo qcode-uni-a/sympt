@@ -908,7 +908,7 @@ def group_by_operators(expr):
     Returns
     -------
     dict
-        A dictionary mapping operator terms to their coefficients.
+        A dictionary mapping operator terms (1 for terms without operators) to their coefficients.
     """
     expr = expr.expand()
     result_dict = {}
@@ -921,8 +921,9 @@ def group_by_operators(expr):
         return any([o.has(op) for op in operators])
 
     for term in factors_of_terms:
-        result_term = 1
-        result_coeff = 1
+        # sympy's 1, not Python's: a term with nothing but operators has the coefficient 1, which must be an Expr too
+        result_term = S.One
+        result_coeff = S.One
         # how much the operators passed so far change each boson number (a^dagger +1, a -1)
         shift = {}
         for factor in term:
@@ -942,7 +943,7 @@ def group_by_operators(expr):
                 continue
             result_coeff *= factor
         result_term = result_term.simplify() if isinstance(result_term, Mul) else result_term
-        result_dict[result_term] = result_dict.get(result_term, 0) + result_coeff
+        result_dict[result_term] = result_dict.get(result_term, S.Zero) + result_coeff
 
     return result_dict
 
