@@ -1,14 +1,17 @@
 import copy
 import pickle
+from typing import Any
 
 import pytest
 from numpy import all as np_all
 from numpy import array as np_array
-from sympy import Expr, I, Matrix, Rational, cos, exp, kronecker_product, sin, sqrt, symbols
+from numpy import ndarray
+from sympy import Expr, I, Matrix, Rational, S, cos, exp, eye, kronecker_product, latex, sin, sqrt, symbols
 from sympy import zeros as sp_zeros
 
 from sympt import (
     Block,
+    Blocks,
     BosonOp,
     Dagger,
     Expression,
@@ -17,10 +20,11 @@ from sympt import (
     RDCompositeBasis,
     RDSymbol,
     get_perturbative_expression,
+    group_by_operators,
     group_by_order,
     t,
 )
-from sympt.classes import derivative, substitute
+from sympt.classes import as_subspaces, derivative, get_matrix, substitute
 
 
 def test_RDSymbol() -> None:
@@ -198,6 +202,14 @@ def test_derivative_is_diff() -> None:
     assert derivative(fn, x) == fn.diff(x)
 
 
+def test_attributes_have_their_documented_types() -> None:
+    # MulGroup kept lists as lists, the dimension was a sympy Integer, and no blocks gave a Blocks object
+    group = MulGroup(Matrix([[1, 0], [0, 2]]), [1], [0])
+    assert isinstance(group.inf, ndarray) and isinstance(group.delta, ndarray)
+    assert type(RDCompositeBasis([RDBasis("s_types", 2), RDBasis("t_types", 3)]).dim) is int
+    assert isinstance(Blocks().simplify_blocks(), ndarray)
+
+
 def test_terms_of_an_order_are_merged() -> None:
     # they are merged once per order, not after every term
     g, x, y = RDSymbol("g_terms", order=1), RDSymbol("x_terms", order=0), RDSymbol("y_terms", order=0)
@@ -218,3 +230,262 @@ def test_simplify_adds_up_equal_groups() -> None:
     groups = [group(x, a, -1), group(y, a, -1), group(-x, a, -1), group(y, Dagger(a), 1)]
     result = Expression(np_array(groups)).simplify(return_dict=True)
     assert result == {((a,), (-1,)): Matrix([[y, 3]]), ((Dagger(a),), (1,)): Matrix([[y, 1]])}
+
+
+# ---- Blocks and masks --------------------------------------------------------------------------------------------------
+
+spin = RDBasis("sigma", dim=2)
+s0, sx, sy, sz = spin.basis
+a, b = BosonOp("a"), BosonOp("b")
+ad, bd = Dagger(a), Dagger(b)
+N, M = ad * a, bd * b
+x = RDSymbol("x_cls", order=0, real=True)
+
+
+def one_mode(fn: Matrix, inf: Expr, delta: int, time_dependent: bool | None = None) -> Any:
+    """A MulGroup with one mode."""
+    return MulGroup(fn, np_array([inf], dtype=object), np_array([delta]), np_array([N]), time_dependent)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({}, "cannot be both None"),
+        ({"fin": "sx"}, "fin must be"),
+        ({"fin": Matrix([[0, 2], [2, 0]])}, "only 0"),
+        ({"fin": sx * a}, "must not contain infinite parts"),
+        ({"fin": x * eye(1)[0]}, "exactly one subspace"),
+        ({"fin": sx, "inf": a + ad}, "inf must be a Mul"),
+        ({"fin": sx, "inf": x * a}, "only BosonOp"),
+        ({"fin": sz}, "fully diagonal"),
+        ({"fin": sz, "inf": ad * a}, "fully diagonal"),
+    ],
+)
+def test_block_errors(arguments: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        Block(**arguments)
+
+
+def test_block_attributes() -> None:
+    block = Block(fin=sx + sy, inf=ad**2 * b)
+    assert block.fin.tolist() == [[False, True], [True, False]]
+    assert block.fin_not.tolist() == [[True, False], [False, True]]
+    assert block.deltas == {N: 2, M: -1}
+    assert block.subspaces == ["sigma"]
+    conjugate = block.hermitian()
+    assert conjugate.deltas == {N: -2, M: 1} and conjugate.inf == Dagger(ad**2 * b)
+    assert Block(fin=sx).hermitian().inf is None
+    # only bosons: one element
+    assert Block(inf=a).fin.tolist() == [[True]]
+    # the deltas in the order of the Hamiltonian's modes
+    block.add_structure({M: 0, N: 1})
+    assert list(block.new_deltas) == [-1, 2]
+    assert block.fin == Matrix([[0, 1], [1, 0]])
+
+
+def test_block_has_diagonal() -> None:
+    block = Block(fin=sx)
+    assert block.has_diagonal() is False
+    block.fin = np_array([[True, False], [False, False]])
+    assert block.has_diagonal() is True
+
+
+def test_adding_blocks() -> None:
+    upper, lower = Block(fin=np_array([[0, 1], [0, 0]]), inf=a), Block(fin=np_array([[0, 0], [1, 0]]), inf=a)
+    both = upper + lower
+    assert isinstance(both, Block) and both.fin.tolist() == [[False, True], [True, False]]
+    blocks = both + Block(inf=ad, fin=sx.matrix)
+    assert isinstance(blocks, Blocks) and len(blocks.expr) == 2
+    assert upper + 0 is upper and blocks + 0 is blocks
+    assert sum([upper, lower]).fin.tolist() == both.fin.tolist()  # ty: ignore[no-matching-overload]
+    merged = upper + blocks
+    assert isinstance(merged, Blocks) and len(merged.expr) == 2  # merged with the block of the same operator
+    assert [block.inf for block in blocks.hermitian().expr] == [ad, a]
+    for left in (upper, blocks):
+        with pytest.raises(ValueError, match="Must be Block or Blocks"):
+            left + 1  # ty: ignore[unsupported-operator]
+    with pytest.raises(ValueError, match="cannot be multiplied"):
+        upper * 2
+    tau = RDBasis("tau", dim=2)
+    with pytest.raises(ValueError, match="Subspaces are different"):
+        Block(fin=sx) + Block(fin=tau.basis[1])
+
+
+def test_masks_split_an_expression() -> None:
+    full = Matrix([[x, 1], [2, 3]])
+    mask = Blocks(np_array([Block(fin=sx, inf=a), Block(fin=s0 + sx, inf=ad)]))
+    mask.add_structure({N: 0})
+    # one term: the elements inside the block with its operator, and the others
+    inside, outside = mask.apply_mask(one_mode(full, a, -1))
+    assert inside.expr[0].fn == Matrix([[0, 1], [2, 0]]) and outside.expr[0].fn == Matrix([[x, 0], [0, 3]])
+    # an operator without a block is outside
+    inside, outside = mask.apply_mask(one_mode(full, a**2, -2))
+    assert len(inside.expr) == 0 and outside.expr[0].fn == full
+    # several terms
+    inside, outside = mask.apply_mask(Expression([one_mode(full, a, -1), one_mode(full, ad, 1), one_mode(full, N, 0)]))
+    assert [(g.inf[0], g.fn) for g in inside.expr] == [(a, Matrix([[0, 1], [2, 0]])), (ad, full)]
+    assert [(g.inf[0], g.fn) for g in outside.expr] == [(a, Matrix([[x, 0], [0, 3]])), (N, full)]
+    assert [len(part.expr) for part in mask.apply_mask(Expression())] == [0, 0]
+    # a block by itself
+    (block,) = Blocks(np_array([Block(fin=sx, inf=a)])).expr
+    block.add_structure({N: 0})
+    assert block.apply_mask(one_mode(full, a, -1))[0].expr[0].fn == Matrix([[0, 1], [2, 0]])
+
+
+def test_blocks_that_were_not_merged_are_reported() -> None:
+    mask = Blocks(np_array([Block(fin=sx, inf=a)]))
+    mask.expr = np_array([Block(fin=sx, inf=a), Block(fin=sx, inf=a)])
+    mask.add_structure({N: 0})
+    group = one_mode(sx.matrix, a, -1)
+    for expression in (group, Expression([group, group])):
+        with pytest.raises(ValueError, match="Multiple blocks"):
+            mask.apply_mask(expression)
+
+
+# ---- Expression and MulGroup -------------------------------------------------------------------------------------------
+
+
+def test_expression_arithmetic() -> None:
+    one, two = one_mode(sx.matrix, a, -1), one_mode(sy.matrix, S.One, 0)
+    expression = Expression([one, S.Zero, two])
+    assert len(expression.expr) == 2  # zeros are dropped
+    assert expression + 0 is expression and expression + S.Zero is expression
+    assert [len((expression + other).expr) for other in (one, expression)] == [3, 4]
+    assert len((expression - expression).simplify().expr) == 0
+    assert [g.fn for g in (2 * expression).expr] == [2 * sx.matrix, 2 * sy.matrix]
+    assert [g.fn for g in (-expression).expr] == [-sx.matrix, -sy.matrix]
+    assert len((expression * expression).expr) == 4
+    with pytest.raises(ValueError, match="Invalid type"):
+        expression + 1
+
+
+def test_expression_methods() -> None:
+    w = RDSymbol("w_cls", order=0, positive=True)
+    drive = exp(I * w * t)
+    expression = Expression([one_mode(x * drive * eye(2), a, -1), one_mode(x * eye(2), S.One, 0)])
+    assert expression.is_time_dependent
+    assert [g.fn for g in expression.subs({x: 2}).expr] == [2 * drive * eye(2), 2 * eye(2)]
+    assert [g.fn for g in expression.diff(t).expr] == [I * w * x * drive * eye(2)]
+    assert len(expression.subs({t: 0}).diff(t).expr) == 0
+    dagger = expression.dagger()
+    assert [(g.fn, g.inf[0], g.delta[0]) for g in dagger.expr] == [
+        (x * exp(-I * w * t) * eye(2), ad, 1),
+        (x * eye(2), 1, 0),
+    ]
+
+
+def test_mulgroup_arithmetic() -> None:
+    group = one_mode(x * eye(2), a, -1)
+    assert (group + group).fn == 2 * x * eye(2)
+    assert group - group == 0
+    assert isinstance(group + one_mode(eye(2), ad, 1), Expression)
+    assert len((group + Expression([group, group])).expr) == 3
+    assert (3 * group).fn == (group * 3).fn == 3 * x * eye(2)
+    assert MulGroup(0) == 0 and MulGroup(x, [0]) == 0  # zeros are no groups
+    assert MulGroup(x).fn == Matrix([[x]])  # scalars are 1x1 matrices
+
+
+def test_functions_of_N_shift_past_operators() -> None:
+    # a f(N) = f(N + 1) a, and (f(N) a)^dagger = a^dagger f(N) = f(N - 1) a^dagger
+    lower, function = one_mode(Matrix([[1]]), a, -1), one_mode(Matrix([[1 / (x + N)]]), S.One, 0)
+    assert not lower.fn_has_bosons and function.fn_has_bosons
+    product = lower * function
+    assert product.fn[0] == 1 / (x + N + 1) and product.inf[0] == a and product.delta[0] == -1
+    assert (function * lower).dagger().fn[0] == 1 / (x + N - 1)
+
+
+@pytest.mark.parametrize(
+    ("element", "periodic"),
+    [
+        (x, True),
+        (cos(x * t), True),
+        (sin(x * t + 1), True),
+        (exp(I * x * t), True),
+        (exp(-x * t), False),
+        (x * t, False),
+    ],
+    ids=str,
+)
+def test_is_t_periodic(element: Expr, periodic: bool) -> None:
+    assert one_mode(Matrix([[0, element], [0, 0]]), S.One, 0).is_t_periodic() is periodic
+
+
+# ---- Bases and symbols -------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3, 4])
+def test_basis_matrices(dim: int) -> None:
+    # orthogonal, Hermitian, and tr(B^2) = 2 except for the identity
+    basis = RDBasis("lambda", dim)
+    matrices = basis.get_gell_mann()
+    assert len(matrices) == dim**2 and matrices[0] == eye(dim)
+    for i, left in enumerate(matrices):
+        assert left == left.H
+        for j, right in enumerate(matrices):
+            assert (left * right).trace() == (0 if i != j else dim if i == 0 else 2)
+    units = basis.get_projector_matrices()
+    assert [unit[i // dim, i % dim] for i, unit in enumerate(units)] == [1] * dim**2
+    assert sum(units, sp_zeros(dim)) == Matrix.ones(dim, dim)
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [RDBasis("lambda", 4), RDBasis("P", 4, projector_form=True), RDCompositeBasis([spin, RDBasis("tau", 2)])],
+    ids=repr,
+)
+def test_projecting_and_back(basis: RDBasis | RDCompositeBasis) -> None:
+    matrix = Matrix(4, 4, lambda i, j: symbols(f"m_{i}{j}"))
+    coefficients = group_by_operators(basis.project(matrix))
+    back = sum((coefficients[op] * op_matrix for op, op_matrix in zip(basis.basis, basis.basis_matrices)), sp_zeros(4))
+    assert (back - matrix).expand() == sp_zeros(4)
+
+
+def test_basis_errors() -> None:
+    with pytest.raises(ValueError, match="Dimension must be provided"):
+        RDBasis("sigma")
+    with pytest.raises(ValueError, match="wrong shape"):
+        spin._project(eye(3))
+    assert spin._project(eye(2)) == 1  # the identity doesn't show up as an operator
+
+
+def test_get_matrix() -> None:
+    tau = RDBasis("tau", dim=2)
+    assert get_matrix([sx, sy], [spin]) == sx.matrix * sy.matrix
+    assert get_matrix([sx**2, sz], [spin]) == sz.matrix
+    # one subspace after the other, with the identity where nothing acts
+    assert get_matrix([tau.basis[1]], [spin, tau]) == kronecker_product(eye(2), sx.matrix)
+    assert get_matrix([tau.basis[1], sz], [spin, tau]) == kronecker_product(sz.matrix, sx.matrix)
+    with pytest.raises(KeyError):
+        get_matrix([tau.basis[1]], [spin])
+
+
+def test_as_subspaces() -> None:
+    assert as_subspaces(None) is None
+    assert as_subspaces(spin) == as_subspaces([spin]) == as_subspaces((spin,)) == [spin]
+    assert as_subspaces("sigma") == ["sigma"]
+    with pytest.raises(ValueError, match="must be an RDBasis"):
+        as_subspaces([2])  # ty: ignore[no-matching-overload]
+
+
+def test_symbol_errors() -> None:
+    for name in ("t", "hbar"):
+        with pytest.raises(ValueError, match="reserved name"):
+            RDSymbol(name)
+    with pytest.raises(ValueError, match="must be real"):
+        RDSymbol("x", order=1j)  # ty: ignore[invalid-argument-type]
+
+
+def test_printing() -> None:
+    group = one_mode(x * eye(2), a, -1)
+    assert str(sx) == "sigma_1" and latex(sx) == r"\sigma_{1}"
+    assert sx.subspace == "sigma"
+    assert str(group) == "Matrix([[x_cls, 0], [0, x_cls]]) * a"
+    assert latex(group) == latex(x * eye(2)) + r"  \cdot {a}"
+    assert str(Expression()) == "0" and Expression()._repr_latex_() == "$0$"
+    assert str(Expression([group, group])) == f"{group} + {group}"
+    assert Expression([group])._repr_latex_() == f"${latex(group)}$"
+    matrix = latex(Matrix([[0, 1], [1, 0]]))
+    assert Block(fin=sx)._repr_latex_() == f"${matrix}$"
+    assert Block(fin=sx, inf=a)._repr_latex_() == rf"${matrix}  \cdot {{a}}$"
+    assert Blocks()._repr_latex_() == "$0$"
+    assert (Block(fin=sx) + Block(fin=sx, inf=a))._repr_latex_() == rf"${matrix} + {matrix}  \cdot {{a}}$"
