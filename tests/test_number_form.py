@@ -162,7 +162,9 @@ def test_missing_states_do_not_contribute() -> None:
 
 def test_missing_states_do_not_contribute_with_a_drive() -> None:
     nu = RDSymbol("nu", order=0, positive=True)
-    frame = EffectiveFrame(rotor, g * sp.cos(nu * t) * pairs, verbose=False).solve(2, "FD")
+    frame = EffectiveFrame(rotor, g * (pairs + sp.cos(nu * t) * (a + Dagger(a))), verbose=False).solve(2, "FD")
     shift: Any = frame.project_bosons(1, order=2)
     static = sum(term for term in shift.subs(hbar, 1).expand().args if not term.has(t))
-    assert sp.simplify(static - g**2 / 4 * 6 * (1 / (-8 * w + nu) + 1 / (-8 * w - nu))) == 0
+    # one boson goes to 3 by the static coupling, and to 2 and 0 by the drive
+    driven = sum(2 / (-3 * w + sign * nu) + 1 / (w + sign * nu) for sign in (1, -1)) / 4
+    assert sp.simplify(static / g**2 - (-sp.Rational(3, 4) / w + driven)) == 0
