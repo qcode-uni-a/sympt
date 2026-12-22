@@ -34,16 +34,6 @@ See `dependencies` in pyproject.toml.
 
 - utils.py
 - classes.py
-
-To Do:
-------
-[ ] The energy denominators (w_uv_delta) can be memoized for better performance.
-[ ] Implement parallelization for the computation of the energy denominator.
-
-[ ] Eta (W) functions can be optimized by using the Hermitian property of Ps and the anti-Hermitian (Hermitian) property of Eta (W).
-[ ] Implement parallelization for the computation of the anti-Hermitian Operator Eta (W).
-
-[ ] The result preparation (__prepare_result) can be optimized by parallelizing the conversion to matrix form.
 """
 
 from __future__ import annotations
