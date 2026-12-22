@@ -11,6 +11,7 @@ terms. ``N`` is a commuting symbol here, which sympy handles much faster than ``
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import cache, lru_cache
 from itertools import product
 from typing import Any
@@ -24,6 +25,7 @@ from sympy.physics.quantum.boson import BosonOp
 from sympy.polys.matrices import DomainMatrix
 
 from sympt.classes import Expression, MulGroup
+from sympt.fractions import cancel
 from sympt.shared_parts import adjoint, contains, replaced
 from sympt.shorten import NotShortened, Shortener
 from sympt.utils import normal_ordered
@@ -132,6 +134,26 @@ def for_existing_states(denominator: Expr, changes: tuple[tuple[Any, int], ...])
     missing = ((after < 0) | (before < 0)).any(axis=0)
     values = lambdify(Ns, denominator.xreplace(others))(*after[:, missing])
     return denominator + EPSILON if (np.abs(values) < 1e-9).any() else denominator
+
+
+def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
+    """
+    Evaluates a function of number operators for given numbers of bosons.
+
+    Parameters
+    ----------
+    element : Expr
+        The function, with symbols for the number operators.
+    occupations : dict
+        The number of bosons for each symbol.
+
+    Returns
+    -------
+    Expr
+        The value, infinite if an energy denominator vanishes.
+    """
+    value = element.xreplace(occupations)
+    return cancel(value).xreplace({EPSILON: S.Zero}) if value.has(EPSILON) else value
 
 
 def matrix_product(left: Matrix, right: Matrix) -> Matrix:

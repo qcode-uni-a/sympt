@@ -193,6 +193,7 @@ So `rotate(H)` is not the effective Hamiltonian of a driven system. Without a dr
   - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
   - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
   - `.project_bosons(n)`: The effective Hamiltonian with `n` bosons, ⟨n|H_eff|n⟩ (`0`, a symbol, or `{a: 1, b: 0}` for several modes).
+  - `.lambdify([omega, g])`: A fast numerical function for the matrix of the effective Hamiltonian, with numpy or JAX, for parameter sweeps, fits and simulations.
   - `.rotate(O)`: What an operator looks like in the effective frame, U O U†. For the effective Hamiltonian use `.get_H()`: if the Hamiltonian is driven, it has an additional term (see Example 3).
 
 ### Block
