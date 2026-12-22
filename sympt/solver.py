@@ -108,14 +108,15 @@ from sympt.input_checks import (
 )
 from sympt.logging_config import setup_logger
 from sympt.number_form import (
-    EPSILON,
     MODES,
     NumberGroup,
     for_existing_states,
     from_number_form,
     number_symbol,
     to_number_form,
+    value_at,
 )
+from sympt.numerical import matrix_function
 from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
@@ -206,26 +207,6 @@ class Converted(Mapping[int, Expression]):
 
     def __len__(self) -> int:
         return len(self.orders)
-
-
-def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
-    """
-    Evaluates a function of number operators for given numbers of bosons.
-
-    Parameters
-    ----------
-    element : Expr
-        The function, with symbols for the number operators.
-    occupations : dict
-        The number of bosons for each symbol.
-
-    Returns
-    -------
-    Expr
-        The value, infinite if an energy denominator vanishes.
-    """
-    value = element.xreplace(occupations)
-    return cancel(value).xreplace({EPSILON: S.Zero}) if value.has(EPSILON) else value
 
 
 def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
@@ -787,6 +768,9 @@ class EffectiveFrame:
 
     project_bosons(n=0, order=None, return_form=None):
         Returns the effective Hamiltonian in a state with n bosons.
+
+    lambdify(args, bosons=10, operator=None, modules="numpy"):
+        Returns a fast numerical function for the matrix of the effective Hamiltonian.
 
     get_U(return_form=None):
         Returns the transformation U.
@@ -1813,6 +1797,64 @@ class EffectiveFrame:
                 result += self.__prepare_result(Expression([MulGroup(fn)]), return_form)
         return result
 
+    def lambdify(
+        self,
+        args: Sequence[Expr],
+        bosons: int | Mapping[BosonOp, int] = 10,
+        operator: Expr | Matrix | None = None,
+        modules: Literal["numpy", "jax"] = "numpy",
+    ) -> Callable[..., Any]:
+        """
+        Returns a fast numerical function for the matrix of the effective Hamiltonian.
+
+        Parameters
+        ----------
+        args : list of Symbol
+            The arguments of the function: all symbols without a value, and the time t if H is driven. `hbar` is 1
+            unless it is one of them.
+        bosons : int or dict, optional
+            The number of states of every mode, or ``{a: 10, b: 5}`` with one for each mode (default is 10: the states
+            with 0 to 9 bosons).
+        operator : Expr or Matrix, optional
+            An operator to use instead of the Hamiltonian, such as an observable. It is transformed into the effective
+            frame, as with `rotate` (default is None: the effective Hamiltonian).
+        modules : str, optional
+            'numpy', or 'jax' for a function that can be differentiated and compiled (default is 'numpy').
+
+        Returns
+        -------
+        callable
+            The function. For arrays as arguments it returns one matrix for each value, in the last two dimensions.
+            The states are ordered as in a tensor product of the subspaces, then the modes sorted by name.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If `args` lacks a symbol, or `bosons` a mode.
+
+        Notes
+        -----
+        Where an energy denominator vanishes, the result is infinite or nan.
+
+        Examples
+        --------
+        >>> H = frame.lambdify([omega, g])
+        >>> np.linalg.eigvalsh(H(np.linspace(4, 6, 1000), 0.05))  # the energies for 1000 values of omega
+        >>> qutip.Qobj(H(5, 0.05), dims=[[2, 10], [2, 10]])  # for a spin and one mode
+        """
+        solved_order = self.__check_solved()
+        modes = [mode_of(N) for N in self.__structure]
+        numbers = bosons if isinstance(bosons, Mapping) else dict.fromkeys(modes, bosons)
+        if set(numbers) != set(modes):
+            raise ValueError(f"`bosons` must have a number for each mode: {modes}, not {list(numbers)}.")
+        if operator is None:
+            expression = merged(sum(self.__Hs_final.values(), Expression()))
+        else:
+            expression = self.__rotated(operator, solved_order)
+        return matrix_function(expression, args, [numbers[a] for a in modes], modules)
+
     @overload
     def rotate(
         self, expr: Expr | Matrix, max_order: int | None = None, return_form: None = None, extract_ns: bool = False
@@ -1891,13 +1933,22 @@ class EffectiveFrame:
         >>> frame.solve(max_order=2).rotate(sx)  # what sx looks like in the effective frame
         >>> frame.get_H()  # the effective Hamiltonian: not frame.rotate(H) if H is driven
         """
-        refuse_unknown_operators(expr)
         solved_order = self.__check_solved()
         if max_order is None:
             max_order = solved_order
 
         form: str = self.__return_form if return_form is None else return_form
+        result = from_number_form(self.__rotated(expr, max_order), extract_ns)
 
+        if "dict" in form:
+            extra = form.split("_")[1] if "_" in form else self.__return_form
+            form = f"dict_{extra}"
+
+        return self.__prepare_result(result, form, disable=not self.verbose)
+
+    def __rotated(self, expr: Expr | Matrix, max_order: int) -> Expression:
+        """Returns U expr U^dagger in the number form (see `rotate`)."""
+        refuse_unknown_operators(expr)
         if self.__do_time_dependent:
             expr = drives_as_exponentials(expr)  # like U, so that they can cancel
         Os = self.__orders_of(expr)
@@ -1925,10 +1976,4 @@ class EffectiveFrame:
 
             H_rotated[order] = sum(H_rotated_order, Expression())
 
-        result = from_number_form(sum(H_rotated.values(), Expression()).simplify(), extract_ns)
-
-        if "dict" in form:
-            extra = form.split("_")[1] if "_" in form else self.__return_form
-            form = f"dict_{extra}"
-
-        return self.__prepare_result(result, form, disable=not self.verbose)
+        return sum(H_rotated.values(), Expression()).simplify()
