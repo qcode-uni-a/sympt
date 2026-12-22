@@ -8,11 +8,11 @@ authors:
   - family-names: Benito
     given-names: Mónica
 title: "SymPT: a comprehensive tool for automating effective Hamiltonian derivations"
-version: 1.6.0
+version: 1.6.1
 identifiers:
   - type: doi
     value: 10.48550/arXiv.2412.10240
     description: "The arXiv preprint, https://arxiv.org/abs/2412.10240"
-date-released: "2026-12-22"
+date-released: "2026-12-23"
 repository-code: "https://github.com/qcode-uni-a/sympt"
 license: "MIT"
