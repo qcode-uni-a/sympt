@@ -47,6 +47,7 @@ version = {attr = "sympt.__version__"}
 # with `--group examples` and `pytest --nbmake examples` (F1 and F2 need LaTeX for plots)
 [dependency-groups]
 test = ["pytest>=8"]
+benchmark = ["pytest>=8", "pytest-benchmark>=5"]
 examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 
 # the type hints are part of the package: editors and type checkers use them
@@ -54,7 +55,7 @@ examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 sympt = ["py.typed"]
 
 [tool.ty.src]
-include = ["sympt", "tests"]
+include = ["sympt", "tests", "benchmarks"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
