@@ -12,7 +12,7 @@ from sympt import Block, BosonOp, Dagger, EffectiveFrame, Expression, RDBasis, R
 from sympt.utils import get_perturbative_expression
 
 
-def test_results_have_the_type_of_their_form():
+def test_results_have_the_type_of_their_form() -> None:
     omega, Omega = RDSymbol("omega", order=0, positive=True), RDSymbol("Omega", order=0, positive=True)
     g = RDSymbol("g", order=1, real=True)
     spin, a = RDBasis("sigma", dim=2), BosonOp("a")
@@ -33,7 +33,8 @@ def test_results_have_the_type_of_their_form():
     assert_type(matrix, sp.ImmutableDenseMatrix | Any)
     assert isinstance(matrix, sp.ImmutableDenseMatrix)
     by_bosons = frame.get_H("dict_matrix")
-    assert_type(by_bosons, dict[sp.Expr, Any])
+    assert_type(by_bosons, dict[Any, Any])
+    assert isinstance(by_bosons[1], sp.Matrix)  # the terms without bosons
     assert all(isinstance(key, sp.Expr) for key in by_bosons)
     assert_type(frame.H_corrections, dict[int, Any])
 
@@ -47,11 +48,11 @@ def test_results_have_the_type_of_their_form():
     assert isinstance(projected, sp.Matrix)
 
     grouped = group_by_operators(operator)
-    assert_type(grouped, dict[sp.Expr, sp.Expr])
+    assert_type(grouped, dict[Any, sp.Expr])
     assert all(isinstance(coefficient, sp.Expr) for coefficient in grouped.values())
 
 
-def test_input_types():
+def test_input_types() -> None:
     g = RDSymbol("g", order=1, real=True)
     assert_type(g, RDSymbol)
     spin, a = RDBasis("sigma", dim=2), BosonOp("a")

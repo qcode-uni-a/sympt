@@ -1244,10 +1244,10 @@ class MulGroup(Expr):
 
         return False
 
-    def _sympystr(self, printer):
+    def _sympystr(self, printer: Any) -> str:
         return f"{self.fn} * {Mul(*self.inf)}"
 
-    def _latex(self, printer):
+    def _latex(self, printer: Any) -> str:
         return f"{printer._print(self.fn)}  \\cdot {printer._print(Mul(*self.inf))}"
 
 
@@ -1342,10 +1342,10 @@ class RDOperator(Operator):
         """
         return Operator.__new__(cls, name, sympify(matrix), str(subspace))
 
-    def _sympystr(self, printer, *args):
+    def _sympystr(self, printer: Any, *args: Any) -> str:
         return printer._print(self.name)
 
-    def _latex(self, printer, *args):
+    def _latex(self, printer: Any, *args: Any) -> str:
         return printer._print(self.name)
 
 
@@ -1762,17 +1762,19 @@ class RDSymbol(Symbol):
 
     @staticmethod
     @cacheit
-    def _new_cached(cls, name, order, **assumptions):
+    def _new_cached(
+        cls: type[RDSymbol], name: str, order: int | float | Rational, **assumptions: bool | None
+    ) -> RDSymbol:
         # one object per name, assumptions and order, as SymPy does for name and assumptions
         obj = Symbol.__xnew__(cls, name, **assumptions)
         obj._order = order
         return obj
 
-    def __getnewargs_ex__(self):
+    def __getnewargs_ex__(self) -> tuple[tuple, dict[str, Any]]:
         # copies and pickles keep the order (overwrite: t and hbar are reserved names)
         return ((self.name, self._order, True), self._assumptions_orig)
 
-    def _hashable_content(self):
+    def _hashable_content(self) -> tuple:
         return super()._hashable_content() + (self._order,)
 
 

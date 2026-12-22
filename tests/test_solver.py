@@ -4,17 +4,21 @@ eigenvalues and rotation) and the quantum Rabi model in the dispersive regime.""
 import pytest
 import sympy as sp
 
-from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
-from sympt.solver import exact
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDOperator, RDSymbol
+from sympt.solver import Method, exact
+
+# what the fixtures of the same names return
+type TwoLevel = tuple[RDSymbol, RDSymbol, RDBasis, RDOperator, RDOperator]
+type Rabi = tuple[EffectiveFrame, RDSymbol, RDSymbol, RDSymbol, BosonOp, sp.Expr, RDOperator, RDOperator]
 
 
-def truncate(M, g, order):
+def truncate(M: sp.MatrixBase, g: RDSymbol, order: int) -> sp.MatrixBase:
     """Drops every power of g above `order` from each matrix element."""
     return M.applyfunc(lambda e: sp.series(sp.expand(e), g, 0, order + 1).removeO())
 
 
 @pytest.fixture
-def two_level():
+def two_level() -> TwoLevel:
     """H = Omega/2 sigma_z + g sigma_x, with g the perturbation."""
     Omega = RDSymbol("Omega", order=0, positive=True, real=True)
     g = RDSymbol("g", order=1, positive=True, real=True)
@@ -24,7 +28,7 @@ def two_level():
 
 
 @pytest.fixture
-def rabi():
+def rabi() -> Rabi:
     """The quantum Rabi model, H = omega a^dagger a + Omega/2 sigma_z + g (a^dagger + a) sigma_x."""
     omega = RDSymbol("omega", order=0, positive=True, real=True)
     Omega = RDSymbol("Omega", order=0, positive=True, real=True)
@@ -38,7 +42,7 @@ def rabi():
 
 
 @pytest.mark.parametrize("method", ["SW", "FD"])
-def test_two_level_energies_are_the_exact_series(two_level, method):
+def test_two_level_energies_are_the_exact_series(two_level: TwoLevel, method: Method) -> None:
     # the eigenvalues are +-sqrt(Omega^2/4 + g^2): its series in g, to fourth order
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
@@ -50,7 +54,7 @@ def test_two_level_energies_are_the_exact_series(two_level, method):
     assert set(frame.H_corrections) == {0, 2, 4}  # odd orders vanish
 
 
-def test_operators_with_coefficient_one(two_level):
+def test_operators_with_coefficient_one(two_level: TwoLevel) -> None:
     # H = sz: the coefficient was Python's 1, not sympy's, and converting the result failed ('int' has no 'cancel')
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(sz, g * sx, subspaces=[Spin], verbose=False).solve(max_order=2)
@@ -58,7 +62,7 @@ def test_operators_with_coefficient_one(two_level):
     assert frame.get_H(return_form="dict_operator").keys() == {1}
 
 
-def test_two_level_rotation(two_level):
+def test_two_level_rotation(two_level: TwoLevel) -> None:
     # U is unitary and takes H to H_eff = U H U^dagger, to the order solved
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
@@ -77,7 +81,9 @@ def test_two_level_rotation(two_level):
     assert sp.simplify(rotated - frame.get_H(return_form="matrix")) == sp.zeros(2)
 
 
-def dispersive(omega, Omega, g, ad, a, sz, squeezing):
+def dispersive(
+    omega: RDSymbol, Omega: RDSymbol, g: RDSymbol, ad: sp.Expr, a: BosonOp, sz: RDOperator, squeezing: bool
+) -> sp.Expr:
     """The Rabi model to second order (Zueco et al., 10.1103/PhysRevA.80.033846;
     10.1038/srep45587): Bloch-Siegert shifts, and with SW the two-photon terms."""
     chi = g**2 / (Omega**2 - omega**2)
@@ -87,14 +93,14 @@ def dispersive(omega, Omega, g, ad, a, sz, squeezing):
     return H
 
 
-def test_rabi_schrieffer_wolff(rabi):
+def test_rabi_schrieffer_wolff(rabi: Rabi) -> None:
     frame, omega, Omega, g, a, ad, sx, sz = rabi
     frame.solve(max_order=2, method="SW")
     expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
 
 
-def test_rabi_full_diagonalization(rabi):
+def test_rabi_full_diagonalization(rabi: Rabi) -> None:
     # FD also removes the two-photon terms: only a^dagger a and sigma_z remain
     frame, omega, Omega, g, a, ad, sx, sz = rabi
     frame.solve(max_order=2, method="FD")
@@ -102,7 +108,7 @@ def test_rabi_full_diagonalization(rabi):
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
 
 
-def test_rabi_ace_mask_matches_schrieffer_wolff(rabi):
+def test_rabi_ace_mask_matches_schrieffer_wolff(rabi: Rabi) -> None:
     # a mask removing exactly the sigma_x a coupling gives the SW result
     frame, omega, Omega, g, a, ad, sx, sz = rabi
     frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a))
@@ -110,7 +116,7 @@ def test_rabi_ace_mask_matches_schrieffer_wolff(rabi):
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
 
 
-def test_solving_again_replaces_every_result(two_level):
+def test_solving_again_replaces_every_result(two_level: TwoLevel) -> None:
     # get_U and get_S used to return the results of the previous solve (only H's were cleared)
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
@@ -129,7 +135,7 @@ def test_solving_again_replaces_every_result(two_level):
     assert frame.get_H(return_form="dict") == fresh.get_H(return_form="dict")
 
 
-def test_get_S_with_and_without_extract_ns(rabi):
+def test_get_S_with_and_without_extract_ns(rabi: Rabi) -> None:
     # at third order extract_ns rewrites S; each variant must give its own result, not the other's cached one
     frame, omega, Omega, g, a, ad, sx, sz = rabi
     frame.solve(max_order=3, method="SW")
@@ -139,7 +145,7 @@ def test_get_S_with_and_without_extract_ns(rabi):
     assert sp.expand(frame.get_S(return_form="operator") - plain) == 0
 
 
-def test_degenerate_coupling_raises():
+def test_degenerate_coupling_raises() -> None:
     # levels 0 and 1 have the same energy: their coupling has a zero energy denominator and cannot be eliminated.
     # It used to be divided by 1 instead (a wrong result without any warning) when other couplings could be.
     E = RDSymbol("E", order=0, positive=True, real=True)
@@ -155,7 +161,7 @@ def test_degenerate_coupling_raises():
     assert sp.simplify(frame.get_H(return_form="matrix")[0, 0] - (-(g**2) / Omega - g**2 / E)) == 0
 
 
-def test_dict_forms(two_level):
+def test_dict_forms(two_level: TwoLevel) -> None:
     # 'dict_matrix' used to fail (0 + Matrix), and the Hermitian conjugate's terms got a key of their own, Dagger(1)
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
@@ -167,7 +173,7 @@ def test_dict_forms(two_level):
     assert sp.simplify(as_operators[1] - H_operator) == 0
 
 
-def test_verbose_is_per_frame(two_level, caplog):
+def test_verbose_is_per_frame(two_level: TwoLevel, caplog: pytest.LogCaptureFixture) -> None:
     # a quiet frame used to set the shared logger to ERROR, silencing every later verbose frame. caplog records what
     # the logger lets through, without changing its level (that would hide the bug).
     Omega, g, Spin, sx, sz = two_level
@@ -180,7 +186,9 @@ def test_verbose_is_per_frame(two_level, caplog):
     assert caplog.text == ""
 
 
-def test_quick_work_prints_nothing(two_level, capsys, caplog):
+def test_quick_work_prints_nothing(
+    two_level: TwoLevel, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
     # no progress bars for work that is done at once, and no messages without news, also for a verbose frame
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin]).solve(max_order=2)
@@ -191,7 +199,7 @@ def test_quick_work_prints_nothing(two_level, capsys, caplog):
     assert captured.out == captured.err == caplog.text == ""
 
 
-def test_rotate_follows_verbose(two_level, capsys):
+def test_rotate_follows_verbose(two_level: TwoLevel, capsys: pytest.CaptureFixture[str]) -> None:
     # rotate's conversion showed its progress bar even for a quiet frame
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
@@ -201,14 +209,14 @@ def test_rotate_follows_verbose(two_level, capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_get_H_before_solve(two_level):
+def test_get_H_before_solve(two_level: TwoLevel) -> None:
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
     with pytest.raises(AttributeError, match="run the `solve` method first"):
         frame.get_H()
 
 
-def test_no_result_after_a_failed_solve(two_level):
+def test_no_result_after_a_failed_solve(two_level: TwoLevel) -> None:
     # get_H returned the orders computed before the error, here only H0
     Omega, g, Spin, sx, sz = two_level
     frame = EffectiveFrame(Omega * Spin.basis[0], g * sx, subspaces=[Spin], verbose=False)
@@ -226,23 +234,22 @@ def test_no_result_after_a_failed_solve(two_level):
         frame.get_H()
 
 
-def test_ace_with_a_mask_built_from_a_matrix(rabi):
+def test_ace_with_a_mask_built_from_a_matrix(rabi: Rabi) -> None:
     # the mask's subspaces used to be stored as RDBasis objects, so the solver's check always failed
     frame, omega, Omega, g, a, ad, sx, sz = rabi
-    spin = frame.subspaces[0]
-    frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a, subspaces=[spin]))
+    frame.solve(max_order=2, method="ACE", mask=Block(fin=sx.matrix, inf=a, subspaces=frame.subspaces))
     expected = dispersive(omega, Omega, g, ad, a, sz, squeezing=True)
     assert sp.simplify(sp.expand(frame.get_H(return_form="operator") - expected)) == 0
 
 
-def test_hamiltonian_and_subspaces_of_different_size(two_level):
+def test_hamiltonian_and_subspaces_of_different_size(two_level: TwoLevel) -> None:
     # the intended message, not an AttributeError from building it
     Omega, g, Spin, sx, sz = two_level
     with pytest.raises(ValueError, match="dimension of the finite subspaces 2 must be the same as the Hamiltonian's 3"):
         EffectiveFrame(sp.diag(1, 2, 3), g * sp.ones(3, 3), subspaces=[Spin], verbose=False)
 
 
-def test_exact_replaces_floats_by_rationals():
+def test_exact_replaces_floats_by_rationals() -> None:
     x = sp.Symbol("x")
     assert exact(sp.Float(1 / 3)) == sp.Rational(1, 3)
     assert exact(sp.Float(-0.5)) == -sp.Rational(1, 2)
@@ -255,7 +262,7 @@ def test_exact_replaces_floats_by_rationals():
     assert exact(x - sp.sqrt(2)) == x - sp.sqrt(2)
 
 
-def test_symbol_values_give_the_same_as_substituting_afterwards(two_level):
+def test_symbol_values_give_the_same_as_substituting_afterwards(two_level: TwoLevel) -> None:
     Omega, g, Spin, sx, sz = two_level
     values = {Omega: 2.5, g: 0.1}
     frames = [

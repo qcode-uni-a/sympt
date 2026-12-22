@@ -19,9 +19,13 @@ from sympt.utils import (
     substituted_terms,
 )
 
+# what the fixtures of the same names return
+type Symbols = tuple[RDSymbol, RDSymbol, BosonOp]
+type Modes = tuple[BosonOp, sp.Expr, BosonOp, sp.Expr, sp.Symbol]
+
 
 @pytest.fixture
-def symbols():
+def symbols() -> Symbols:
     x0 = RDSymbol("x0", order=0, real=True)
     g = RDSymbol("g", order=1, real=True)
     a = BosonOp("a")
@@ -31,11 +35,11 @@ def symbols():
 @pytest.mark.parametrize(
     "number", [2, 2.5, 1j, sp.Integer(3), sp.Float(1.5), sp.I, sp.S.One, sp.Rational(1, 3), sp.S.Half, sp.pi]
 )
-def test_numbers_have_order_zero(number):
+def test_numbers_have_order_zero(number: sp.Expr | complex) -> None:
     assert get_order(number) == (0, ("other", None))
 
 
-def test_order_of_symbols_and_powers(symbols):
+def test_order_of_symbols_and_powers(symbols: Symbols) -> None:
     x0, g, a = symbols
     assert get_order(g)[0] == 1
     assert get_order(x0)[0] == 0
@@ -43,7 +47,7 @@ def test_order_of_symbols_and_powers(symbols):
     assert get_order(sp.conjugate(g))[0] == 1
 
 
-def test_partitions_are_each_composition_once():
+def test_partitions_are_each_composition_once() -> None:
     # every composition used to appear twice, once with a leading 0
     assert partitions(3) == [(3,), (1, 2), (2, 1), (1, 1, 1)]
     assert partitions(0) == [()]
@@ -52,7 +56,7 @@ def test_partitions_are_each_composition_once():
         assert sorted(partitions(n)) == sorted(P(n))
 
 
-def test_functions_of_a_perturbation(symbols):
+def test_functions_of_a_perturbation(symbols: Symbols) -> None:
     # sin(g) starts at g, cos(g) and exp(g) at 1
     x0, g, a = symbols
     assert get_order(sp.sin(g))[0] == 1
@@ -60,7 +64,7 @@ def test_functions_of_a_perturbation(symbols):
     assert get_order(sp.exp(g))[0] == 0
 
 
-def test_bosons(symbols):
+def test_bosons(symbols: Symbols) -> None:
     x0, g, a = symbols
     ad = Dagger(a)
     assert get_order(a)[1][0] == "infinite"
@@ -71,26 +75,26 @@ def test_bosons(symbols):
         assert get_count_boson(trivial) == 0
 
 
-def test_types_without_an_order_or_boson_count(symbols):
+def test_types_without_an_order_or_boson_count(symbols: Symbols) -> None:
     # a TypeError that names the problem, not a guess
     x0, g, a = symbols
     with pytest.raises(TypeError, match="not an expression"):
-        get_order(sp.Matrix([[g, 0], [0, g]]))
+        get_order(sp.Matrix([[g, 0], [0, g]]))  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="Only expressions and matrices"):
-        group_by_order("g")
+        group_by_order("g")  # ty: ignore[invalid-argument-type]
     for factor in (a * Dagger(a), a + 1, sp.exp(a), "a"):
         with pytest.raises(TypeError, match="Cannot count the bosons"):
-            get_count_boson(factor)
+            get_count_boson(factor)  # ty: ignore[invalid-argument-type]
 
 
-def test_group_by_order_expression(symbols):
+def test_group_by_order_expression(symbols: Symbols) -> None:
     x0, g, a = symbols
     grouped = group_by_order(x0 + g + g**2 * x0)
     assert sorted(grouped) == [0, 1, 2]
 
 
 @pytest.mark.parametrize("matrix_type", [sp.Matrix, sp.ImmutableDenseMatrix])
-def test_group_by_order_matrix(symbols, matrix_type):
+def test_group_by_order_matrix(symbols: Symbols, matrix_type: type[sp.Matrix] | type[sp.ImmutableDenseMatrix]) -> None:
     # an ImmutableDenseMatrix is also an Expr: it must still go to the matrix version,
     # which records each element's position as a projector
     x0, g, a = symbols
@@ -100,13 +104,13 @@ def test_group_by_order_matrix(symbols, matrix_type):
 
 
 @pytest.fixture
-def modes():
+def modes() -> Modes:
     a, b = BosonOp("a"), BosonOp("b")
     x = sp.Symbol("x", positive=True)
     return a, Dagger(a), b, Dagger(b), x
 
 
-def test_group_by_operators_moves_functions_of_number_operators_left(modes):
+def test_group_by_operators_moves_functions_of_number_operators_left(modes: Modes) -> None:
     # issue #12: a^dagger f(N) a = f(N - 1) a^dagger a, not f(N) a^dagger a
     a, ad, b, bd, x = modes
     N = ad * a
@@ -117,34 +121,34 @@ def test_group_by_operators_moves_functions_of_number_operators_left(modes):
     assert group_by_operators(ad * (a * ad + x) ** -1 * a) == {ad * a: (N + x) ** -1}
 
 
-def test_group_by_operators_shifts_only_the_modes_passed(modes):
+def test_group_by_operators_shifts_only_the_modes_passed(modes: Modes) -> None:
     a, ad, b, bd, x = modes
     Na, Nb = ad * a, bd * b
     grouped = group_by_operators(ad**2 * (Na + Nb + x) ** -1 * b)
     assert grouped == {ad**2 * b: (Na - 2 + Nb + x) ** -1}
 
 
-def test_group_by_operators_keeps_functions_already_on_the_left(modes):
+def test_group_by_operators_keeps_functions_already_on_the_left(modes: Modes) -> None:
     # sympt's own results have their energy denominators on the left: unchanged
     a, ad, b, bd, x = modes
     N = ad * a
     assert group_by_operators((N + x) ** -1 * ad * a + 2 * ad * a) == {ad * a: (N + x) ** -1 + 2}
 
 
-def test_group_by_operators_gives_sympy_objects(modes):
+def test_group_by_operators_gives_sympy_objects(modes: Modes) -> None:
     a, ad, b, bd, x = modes
     grouped = group_by_operators(ad * a + x)
     assert grouped == {ad * a: 1, 1: x}
     assert all(isinstance(e, sp.Expr) for pair in grouped.items() for e in pair)
 
 
-def test_group_by_operators_refuses_functions_of_ladder_operators(modes):
+def test_group_by_operators_refuses_functions_of_ladder_operators(modes: Modes) -> None:
     a, ad, b, bd, x = modes
     with pytest.raises(ValueError, match="not a function of number operators"):
         group_by_operators(ad * (a + x) ** -1 * a)
 
 
-def test_order_of_other_functions(symbols):
+def test_order_of_other_functions(symbols: Symbols) -> None:
     # log(g) has no single order: a clear error, not None (which failed later in an unrelated place)
     x0, g, a = symbols
     with pytest.raises(ValueError, match="order of log\\(g\\) is not defined"):
@@ -156,7 +160,7 @@ def test_order_of_other_functions(symbols):
     assert sorted(group_by_order(g * sp.log(x0))) == [1]
 
 
-def test_extract_frequencies():
+def test_extract_frequencies() -> None:
     x = RDSymbol("x_freq", order=0, real=True)
     w = RDSymbol("w_freq", order=0, positive=True)
     assert extract_frequencies(x) == 0
@@ -167,7 +171,7 @@ def test_extract_frequencies():
             extract_frequencies(term)
 
 
-def test_results_do_not_depend_on_the_hash_seed():
+def test_results_do_not_depend_on_the_hash_seed() -> None:
     # the bosonic modes were numbered in the order of a set, which changes from run to run (hash randomization), and
     # with them the order of the terms in the results. A set's order only shows across processes.
     code = """
@@ -197,7 +201,7 @@ print(frame.get_H(return_form="dict_operator"))
     assert outputs.pop().startswith("[Dagger(a)*a, Dagger(b)*b, Dagger(c)*c]")
 
 
-def test_normal_ordering_is_the_repeated_substitution():
+def test_normal_ordering_is_the_repeated_substitution() -> None:
     a, b = BosonOp("a"), BosonOp("b")
     ad = Dagger(a)
     rule = {a * ad: ad * a + 1}

@@ -719,10 +719,10 @@ def get_block_mask(block_sizes: Sequence[int]) -> np_ndarray:
     """
 
     # functions for generating blocks
-    def block(i, j):
+    def block(i: int, j: int) -> np_ndarray:
         return np_ones((i, j))
 
-    def zero(i, j):
+    def zero(i: int, j: int) -> np_ndarray:
         return np_zeros((i, j))
 
     n = len(block_sizes)  # number of blocks
@@ -835,7 +835,7 @@ def create_nest_commute(Os_dicts: Any, Ss: Any) -> memoized:
         ``parts`` must be a tuple (it is a cache key) of at least two orders.
     """
 
-    def nest_commute(parts, Os_index):
+    def nest_commute(parts: tuple[int, ...], Os_index: int) -> Expression:
         if len(parts) == 2:
             Os = Os_dicts[Os_index]
             return commutator(Os.get(parts[0], 0), Ss[parts[1]])
@@ -899,7 +899,7 @@ def _move_left_of(function: Expr, shift: Mapping[Any, Any]) -> Expr:
     )
 
 
-def group_by_operators(expr: Expr) -> dict[Expr, Expr]:
+def group_by_operators(expr: Expr) -> dict[Any, Expr]:
     """
     Groups terms in the given expression by quantum operators.
 
@@ -924,7 +924,7 @@ def group_by_operators(expr: Expr) -> dict[Expr, Expr]:
     terms = expr.as_ordered_terms()
     factors_of_terms = [term.as_ordered_factors() for term in terms]
 
-    def has_op(o):
+    def has_op(o: Expr) -> bool:
         return any([o.has(op) for op in operators])
 
     for term in factors_of_terms:

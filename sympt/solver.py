@@ -132,7 +132,8 @@ CONVERTED_RESULT = re.compile(r"^(_EffectiveFrame__[HUS]_(operator|matrix|dict)_
 
 
 # The forms of a result (see `EffectiveFrame.get_H`). The matrix form is typed as a matrix `| Any`: it is a scalar for a
-# 1x1 Hamiltonian without subspaces, which no one else should have to check for.
+# 1x1 Hamiltonian without subspaces, which no one else should have to check for. The keys of a dict form are `Any`, so
+# that the terms without bosons can be read with `[1]`.
 type DictForm = Literal["dict", "dict_operator", "dict_matrix"]
 type ReturnForm = Literal["operator", "matrix"] | DictForm
 type Method = Literal["SW", "FD", "ACE", "sw", "fd", "ace"]
@@ -334,7 +335,7 @@ def number_state_value(operator: Expr, n: Expr) -> Expr:
     return value if m == n else S.Zero
 
 
-def at_occupation(fn: Any, occupations: Mapping[Expr, Expr]) -> Any:
+def at_occupation(fn: Any, occupations: Mapping[Expr, Any]) -> Any:
     """
     Evaluates a function of number operators for given numbers of bosons.
 
@@ -445,14 +446,14 @@ def get_w_delta(H0_expr: Expression) -> memoized:
     Returns
     -------
     memoized
-        A function `w_delta(delta)` that takes the boson shift as a tuple of int and returns an object ndarray
-        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, delta)`.
+        A function `w_delta(shift)` that takes the boson shift as a tuple of int and returns an object ndarray
+        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, shift)`.
         The diagonal is left 0 when the shift is zero. Results are cached per shift.
     """
     fin_shape = H0_expr.expr[0].fn.shape
 
-    def w_delta(delta):
-        delta = np_array(delta)
+    def w_delta(shift: tuple[Any, ...]) -> np_ndarray:
+        delta = np_array(shift)
         res = np_zeros(fin_shape, dtype=object)
         for uu in range(fin_shape[0]):
             for vv in range(fin_shape[1]):
@@ -503,7 +504,7 @@ def get_P_generator(
     # Vs contains only the B_(H) terms (the parts to remove)
 
     @memoized
-    def W(i, j):
+    def W(i: int, j: int) -> tuple[Expression, Expression]:
         if i not in Hs_memory and i not in Vs_memory:
             return Expression(), Expression()
         W_to_remove, W_to_keep = Ws_memory[j]
@@ -519,7 +520,7 @@ def get_P_generator(
         return Wij_to_remove, Wij_to_keep
 
     @memoized
-    def E(i, j):
+    def E(i: int, j: int) -> tuple[Expression, Expression]:
         if i == 0:
             return Ps_memory[j][0], Expression()
         if i not in Hs_memory and i not in Vs_memory:
@@ -531,7 +532,7 @@ def get_P_generator(
         return Eij_to_remove, Eij_to_keep
 
     @memoized
-    def WE_we(i, j, k):
+    def WE_we(i: int, j: int, k: int) -> tuple[Expression, Expression]:
         W_to_remove, W_to_keep = W(j, i)
         E_to_remove, E_to_keep = E(j, i)
 
@@ -557,7 +558,7 @@ def get_P_generator(
         # term = term + term.dagger()
         return term_to_remove, term_to_keep
 
-    def P_uu_vv_delta(order):
+    def P_uu_vv_delta(order: int) -> tuple[Expression, Expression]:
 
         P_to_keep = Hs_memory.get(order, Expression())
         P_to_remove = Vs_memory.get(order, Expression())
@@ -602,7 +603,7 @@ def get_W_generator(Ws_memory: Mapping[int, Sequence[Expression]], Eta_memory: M
         A function `get_W(order)` returning the pair (W_to_remove, W_to_keep) of Expressions for that order.
     """
 
-    def get_W(order):
+    def get_W(order: int) -> tuple[Expression, Expression]:
         W_to_remove, W_to_keep = Expression(), Expression()
         for i, j in T(order, 2):
             Wi_to_remove, Wi_to_keep = Ws_memory.get(i, (Expression(), Expression()))
@@ -845,7 +846,9 @@ class EffectiveFrame:
                     f"{self.H_input.shape[0]}."
                 )
 
-    def __checks_and_prepare_solver(self, method, mask, max_order=2):
+    def __checks_and_prepare_solver(
+        self, method: str, mask: Block | Blocks | None, max_order: int = 2
+    ) -> tuple[Expression, Callable[[int], Sequence[Expression]]]:
         """
         Checks the input for `method` and `mask`, and prepares the solver.
 
@@ -874,7 +877,7 @@ class EffectiveFrame:
                     "The perturbative interaction must be provided for the regular Schrieffer-Wolff transformation"
                 )
 
-            def b_p(ps):
+            def b_p(ps: Sequence[Expression]) -> Sequence[Expression]:
                 return ps
 
         # Check if the mask is used in the full diagonalization mode
@@ -884,7 +887,7 @@ class EffectiveFrame:
                 # If the mask is used in the full diagonalization mode, it will be ignored
                 self._info("The mask is not used in the full diagonalization mode and it will be ignored")
 
-            def b_p(x):
+            def b_p(x: Sequence[Expression]) -> Sequence[Expression]:
                 return separate_diagonal_off_diagonal(x[0] + x[1])
 
         # Check if the perturbative interaction will be added to the full Hamiltonian
@@ -911,7 +914,7 @@ class EffectiveFrame:
             # Add the structure of the bosonic subspaces to the mask
             mask.add_structure(self.__structure)
 
-            def b_p(x):
+            def b_p(x: Sequence[Expression]) -> Sequence[Expression]:
                 return mask.apply_mask(x[0] + x[1])
 
         elif method == "ACE" and mask is None:
@@ -1048,7 +1051,7 @@ class EffectiveFrame:
         self.__Qs: dict[int, Any] = {0: Expression()}
         self.__Hs_final = {0: H0_expr}
 
-        def B_P(order):
+        def B_P(order: int) -> Sequence[Expression]:
             return b_p(self.__Ps[order])
 
         return H0_expr, B_P
@@ -1195,7 +1198,7 @@ class EffectiveFrame:
 
         return self
 
-    def __prepare_result(self, O_final, return_form="operator", disable=True):
+    def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
         """
         Prepares the result for the effective Hamiltonian or an operator after solving or rotating.
 
@@ -1315,7 +1318,14 @@ class EffectiveFrame:
             + ", ".join(["operator", "matrix", "dict", "dict_operator", "dict_matrix"])
         )
 
-    def _convert_form(self, collection, ret_form, cache_attrs, result_attr, corrections_attr):
+    def _convert_form(
+        self,
+        collection: Mapping[int, Expression],
+        ret_form: str,
+        cache_attrs: Mapping[str, tuple[str, str]],
+        result_attr: str,
+        corrections_attr: str,
+    ) -> Any:
         """
         Helper method that converts a dictionary of corrections into the desired form
         and stores the final result and corrections on the provided attributes.
@@ -1416,7 +1426,7 @@ class EffectiveFrame:
     @overload
     def get_H(self, return_form: Literal["matrix"]) -> ImmutableDenseMatrix | Any: ...
     @overload
-    def get_H(self, return_form: DictForm) -> dict[Expr, Any]: ...
+    def get_H(self, return_form: DictForm) -> dict[Any, Any]: ...
     def get_H(self, return_form: ReturnForm | None = None) -> Any:
         """
         Returns the effective Hamiltonian, summed over all orders up to the order solved for.
@@ -1469,7 +1479,7 @@ class EffectiveFrame:
     @overload
     def get_U(self, return_form: Literal["matrix"]) -> ImmutableDenseMatrix | Any: ...
     @overload
-    def get_U(self, return_form: DictForm) -> dict[Expr, Any]: ...
+    def get_U(self, return_form: DictForm) -> dict[Any, Any]: ...
     def get_U(self, return_form: ReturnForm | None = None) -> Any:
         """
         Returns the unitary transformation U to the effective frame, up to the order solved for.
@@ -1523,7 +1533,7 @@ class EffectiveFrame:
     @overload
     def get_S(self, return_form: Literal["matrix"], extract_ns: bool = False) -> ImmutableDenseMatrix | Any: ...
     @overload
-    def get_S(self, return_form: DictForm, extract_ns: bool = False) -> dict[Expr, Any]: ...
+    def get_S(self, return_form: DictForm, extract_ns: bool = False) -> dict[Any, Any]: ...
     def get_S(self, return_form: ReturnForm | None = None, extract_ns: bool = False) -> Any:
         """
         Returns the anti-Hermitian generator S of the transformation, up to the order solved for.

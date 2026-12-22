@@ -54,7 +54,7 @@ examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 sympt = ["py.typed"]
 
 [tool.ty.src]
-include = ["sympt", "tests/test_typing.py"]
+include = ["sympt", "tests"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -67,9 +67,10 @@ line-length = 120
 
 [tool.ruff.lint]
 # ruff's defaults (pyflakes, and the pycodestyle rules the formatter doesn't cover), sorted
-# imports, explicit absolute imports only (no `from .x import`, no `import *`), and the syntax
-# of the oldest Python supported (UP)
-select = ["E4", "E7", "E9", "F", "I", "TID252", "UP"]
+# imports, explicit absolute imports only (no `from .x import`, no `import *`), the syntax of
+# the oldest Python supported (UP), and type hints on every function (ANN; `Any` is fine)
+select = ["ANN", "E4", "E7", "E9", "F", "I", "TID252", "UP"]
+ignore = ["ANN401"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -79,4 +80,4 @@ known-first-party = ["sympt"]
 
 [tool.ruff.lint.per-file-ignores]
 # the examples are physics: short names like `l`, small lambdas
-"examples/*" = ["E731", "E741"]
+"examples/*" = ["ANN", "E731", "E741"]
