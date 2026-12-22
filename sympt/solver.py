@@ -1941,7 +1941,8 @@ class EffectiveFrame:
 
         Notes
         -----
-        Where an energy denominator vanishes, the result is infinite or nan.
+        Where an energy denominator vanishes, the result is infinite or nan. With 'jax' that can also happen if only the
+        gap to a state with a negative number of bosons vanishes, which doesn't exist.
 
         Examples
         --------

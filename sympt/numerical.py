@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from functools import cache
 from importlib import import_module
 from math import factorial, prod, sqrt
 from typing import Any
@@ -53,13 +54,28 @@ def matrix_function(operator: Expression, args: Sequence[Any], bosons: Sequence[
     function = lambdify([*Ns, *args], elements, modules=modules, cse=True)
     xp = import_module("jax.numpy" if modules == "jax" else modules)
 
+    @cache
+    def one_state(place: int) -> tuple[Callable, float]:
+        """The formula of one element for one state, with its numbers of bosons, and its factor."""
+        k, n = divmod(place - 1, size)
+        numbers = {N: Integer(m) for N, m in zip(Ns, states[:, n])}
+        return lambdify(args, elements[k].xreplace(numbers), modules=modules), factors[k][n]
+
     def matrix(*values: Any) -> Any:
         values = xp.broadcast_arrays(*[1.0 * xp.asarray(value)[..., None] for value in values]) if values else ()
         shape = values[0].shape[:-1] if values else ()
-        results = [
-            xp.broadcast_to(xp.asarray(result), (*shape, size)) * factor
-            for result, factor in zip(function(*(1.0 * states), *values), factors, strict=True)
-        ]
-        return xp.concatenate([xp.zeros((*shape, 1)), *results], axis=-1)[..., places]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            results = [
+                xp.broadcast_to(xp.asarray(result), (*shape, size)) * factor
+                for result, factor in zip(function(*(1.0 * states), *values), factors, strict=True)
+            ]
+            result = xp.concatenate([xp.zeros((*shape, 1)), *results], axis=-1)
+            if modules == "numpy":
+                # A transition to a negative number of bosons, which doesn't exist, gives 0 / 0 if its energy gap is 0 for
+                # these values. With the numbers of bosons in the formula, its factor 0 removes it.
+                for place in np.flatnonzero(~np.isfinite(result).reshape(-1, result.shape[-1]).all(axis=0)):
+                    formula, factor = one_state(int(place))
+                    result[..., place] = formula(*[value[..., 0] for value in values]) * factor
+        return result[..., places]
 
     return matrix
