@@ -78,6 +78,17 @@ def test_states_that_do_not_exist() -> None:
     assert np.diag(n) == pytest.approx(np.diag(states.T @ number @ states)[:5], abs=1e-12)
 
 
+def test_gaps_to_states_that_do_not_exist_may_vanish() -> None:
+    # for w = W - 2 u, the state (0, 1) has the energy of (-1, 2); (1, 2) and (0, 3) are really degenerate
+    u = RDSymbol("u", order=0, positive=True)
+    H = w * Dagger(a) * a + W * Dagger(b) * b - u / 2 * (Dagger(a) ** 2 * a**2 + Dagger(b) ** 2 * b**2)
+    frame = EffectiveFrame(H, g * (Dagger(a) * b + Dagger(b) * a), verbose=False).solve(4, "FD")
+    function = frame.lambdify([w, W, u, g], bosons=3)
+    at, near = (np.diag(function(value, 5, 0.25, 0.01)) for value in (4.5, 4.5 + 1e-9))
+    assert at[:5] == pytest.approx(near[:5], abs=1e-7) and not np.isfinite(at[5])
+    assert np.allclose(np.diag(function(np.array([[4.4, 4.5]]), 5, 0.25, 0.01)[0, 1]), at, equal_nan=True)
+
+
 def test_errors(rabi: EffectiveFrame) -> None:
     with pytest.raises(ValueError, match="need a value: W, g"):
         rabi.lambdify([w])
