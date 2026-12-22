@@ -92,8 +92,6 @@ from sympt.compat import warn_renamed
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                         GROUP BY ORDER
-    TO-DOS:
-        [ ] This can be parallelized over the terms.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -276,8 +274,6 @@ def _group_matrix_by_order(expr: Matrix) -> dict[Any, list[dict[str, Any]]]:
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                         COUNT BOSONS
-    TO-DOS:
-        [ ] This can be parallelized over the terms.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -375,8 +371,6 @@ def count_bosonic_subspaces(H: Expr | Matrix) -> dict[Expr, int]:
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                         CREATE MULGROUPS
-    TO-DOS:
-        [ ] This can be parallelized over the terms.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -441,11 +435,6 @@ def domain_expansion(
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                 APPLY COMMUTATION RELATIONS
-    TO-DOS:
-        [x] This can be optimized with general rules for commutation relations.
-        [ ] This can be parallelized over the terms.
-        [ ] Can we optimize the while loop, maybe using wildcards?
-        [ ] Add checks for the commutation relations, that's why apply_commutation_relations is a separate function.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -649,8 +638,6 @@ def extract_ns(expr: Expression, structure: Mapping[Expr, int]) -> tuple[Express
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                 FULL DIAGONALIZATION
-    TO-DOS:
-        [ ] This can be parallelized over the terms.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -694,8 +681,6 @@ def separate_diagonal_off_diagonal(expr: Expression) -> tuple[Expression, Expres
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                         EXTRA UTILS
-    TO-DOS:
-        [ ] Check if there is something to do here.
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 
@@ -1005,11 +990,10 @@ def get_perturbative_expression(
         raise ValueError(error_message)
 
     result: dict[int, Expression] = {}
-    for order in expr_ordered_dict:
-        for term in expr_ordered_dict[order]:
-            mul_group_term, is_diagonal = domain_expansion(term, structure, subspaces)
-            order = int(order)
-            result[order] = (result.get(order, Expression()) + mul_group_term).simplify()
+    for order, terms in expr_ordered_dict.items():
+        # merged once at the end: doing it after every term took most of the time for a large matrix
+        groups = [domain_expansion(term, structure, subspaces)[0] for term in terms]
+        result[int(order)] = Expression(groups).simplify()
 
     return result
 
@@ -1057,8 +1041,6 @@ def extract_frequencies(term: Expr) -> Expr | int:
 """
 ---------------------------------------------------------------------------------------------------------------------------------------
                                                         Generate Partitions
-    TO-DOS:
-        [ ]
 ---------------------------------------------------------------------------------------------------------------------------------------
 """
 

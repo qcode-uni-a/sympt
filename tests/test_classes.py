@@ -4,11 +4,23 @@ import pickle
 import pytest
 from numpy import all as np_all
 from numpy import array as np_array
-from sympy import Expr, I, Matrix, Rational, kronecker_product, symbols
+from sympy import Expr, I, Matrix, Rational, cos, exp, kronecker_product, sin, sqrt, symbols
 from sympy import zeros as sp_zeros
 
-from sympt import Block, BosonOp, Dagger, Expression, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
-from sympt.classes import substitute
+from sympt import (
+    Block,
+    BosonOp,
+    Dagger,
+    Expression,
+    MulGroup,
+    RDBasis,
+    RDCompositeBasis,
+    RDSymbol,
+    get_perturbative_expression,
+    group_by_order,
+    t,
+)
+from sympt.classes import derivative, substitute
 
 
 def test_RDSymbol() -> None:
@@ -172,6 +184,27 @@ def test_substitute_is_subs() -> None:
     matrix = Matrix([[x * y + z, x**2], [y / z, 1]])
     for substitutions in ({x: 2, y: 3.5, z: Rational(1, 3)}, {x: y, y: 2}, {x * y: z}, {}):
         assert substitute(matrix, substitutions) == matrix.subs(substitutions)
+
+
+def test_derivative_is_diff() -> None:
+    # the same expression, not only an equal one: the results keep their form
+    w, x = RDSymbol("w_diff", order=1, positive=True), RDSymbol("x_diff", order=0, real=True)
+    a = BosonOp("a")
+    N = Dagger(a) * a
+    drive = x * exp(I * w * t) / 2 + x * exp(-I * w * t) / (2 * (w + N))
+    nested = 3 * (drive * (drive + x) ** 2 + w * drive) * drive / (w + x)
+    fn = Matrix([[drive, nested], [x**2 + w, t * cos(w * t) + sqrt(2 + sin(t)) + t**2]])
+    assert derivative(fn, t) == fn.diff(t)
+    assert derivative(fn, x) == fn.diff(x)
+
+
+def test_terms_of_an_order_are_merged() -> None:
+    # they are merged once per order, not after every term
+    g, x, y = RDSymbol("g_terms", order=1), RDSymbol("x_terms", order=0), RDSymbol("y_terms", order=0)
+    H = Matrix([[x + y, g * x + g * y + g**2], [g * x, x * y + g**2]])
+    orders = get_perturbative_expression(H, {})
+    assert {order: len(expression.expr) for order, expression in orders.items()} == {0: 1, 1: 1, 2: 1}
+    assert sum((expression.expr[0].fn for expression in orders.values()), sp_zeros(2)) == H
 
 
 def test_simplify_adds_up_equal_groups() -> None:
