@@ -55,6 +55,7 @@ from numpy import ndarray as np_ndarray
 from numpy import nonzero as np_nonzero
 from numpy import prod as np_prod
 from numpy import sum as np_sum
+from numpy import unravel_index as np_unravel_index
 from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import Add as sp_Add
@@ -70,6 +71,7 @@ from sympy import (
     Pow,
     Rational,
     S,
+    Symbol,
     cos,
     exp,
     sin,
@@ -101,6 +103,21 @@ from sympt.classes import (
     as_subspaces,
     hbar,
     t,
+)
+from sympt.display import (
+    Term,
+    couplings_table,
+    folded,
+    formula,
+    in_order,
+    is_quick,
+    math,
+    page,
+    plain_formula,
+    readable,
+    table,
+    terms_table,
+    whole_formula,
 )
 from sympt.fractions import cancel
 from sympt.input_checks import (
@@ -232,13 +249,18 @@ def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
     if not all(element.is_commutative for element in matrix.todok().values()):
         # functions of number operators: products of them become part of the operators
         return sp_Add(*[cancel(v) * k for k, v in group_by_operators(basis.project(matrix)).items()])
+    return sp_Add(*[coefficient * operator for operator, coefficient in coefficients(matrix, basis)])
+
+
+def coefficients(matrix: Matrix, basis: RDCompositeBasis) -> list[tuple[Any, Expr]]:
+    """Returns the operators of a basis and their coefficients in a matrix, whose elements commute."""
     norms = basis.basis_lin_alg_norm
-    terms = []
+    result = []
     for i, (operator, element) in enumerate(zip(basis.basis, basis.basis_matrices, strict=True)):
         # tr(B^dagger M) / tr(B^dagger B)
         products = [value.conjugate() * matrix[index] for index, value in sp_Matrix(element).todok().items()]
-        terms.append(cancel(sp_Add(*products) / (norms if isinstance(norms, int) else norms[i])) * operator)
-    return sp_Add(*terms)
+        result.append((operator, cancel(sp_Add(*products) / (norms if isinstance(norms, int) else norms[i]))))
+    return result
 
 
 def factored(expr: Expr) -> Expr:
@@ -877,6 +899,109 @@ class EffectiveFrame:
         bosons = ", ".join(str(mode_of(N).name) for N in self.__structure) or "none"
         solved = "not solved yet" if self.__solved is None else "solved with {} to order {}".format(*self.__solved)
         return f"<EffectiveFrame: subspaces {finite}; bosons {bosons}; {solved}>"
+
+    def _repr_html_(self) -> str:
+        """What a notebook shows: the system, the Hamiltonian and, once solved, the effective one, term by term."""
+        modes = [mode_of(N) for N in self.__structure]
+        rows = [[math(a), "bosonic mode", f"{math(a)}, {math(Dagger(a))}"] for a in modes]
+        for subspace in self.subspaces or []:
+            operators = ", ".join(math(op) for op in subspace.basis[1:4]) + (", …" if len(subspace.basis) > 4 else "")
+            rows.append([math(Symbol(str(subspace.name))), f"{subspace.dim} states", operators])
+        counts = [(len(modes), "mode"), (len(self.subspaces or []), "finite subspace")]
+        system = ", ".join(f"{n} {name}{'s' if n > 1 else ''}" for n, name in counts if n)
+        parts = [folded("System", table(["Name", "Kind", "Operators"], rows), system)] if rows else []
+
+        given = {"H": self.H_input, "V": self.V_input}
+        formulas = "".join(
+            f"<p>{math(Symbol(k))} = {formula(readable(H))}</p>" for k, H in given.items() if H is not None
+        )
+        parts.append(folded("Hamiltonian", formulas, "as given", is_open=self.__solved is None))
+
+        state, plain = "not solved yet", repr(self)
+        if self.__solved is not None:
+            state = f"solved with {self.__solved[0]} to order {self.__solved[1]}"
+            terms, too_long = self.__terms()
+            if not too_long:
+                plain += plain_formula(r"H_\mathrm{eff}", terms)
+            content = whole_formula("H_eff", terms, not too_long) + (terms_table(terms) if len(terms) > 1 else "")
+            if too_long:
+                missing = ", ".join(map(str, too_long))
+                content += f'<p class="soft">Too long to show here: order {missing}. <code>get_H</code> returns the result.</p>'
+            used = {symbol for orders in terms.values() for part in orders.values() for symbol in part.free_symbols}
+            for a in modes:
+                if (number := Symbol(f"N_{a.name}", real=True)) in used:
+                    content += f'<p class="soft">{math(number)} = {math(Dagger(a) * a)}</p>'
+            count = f"{len(terms)} term{'s' if len(terms) != 1 else ''}"
+            parts.append(folded("<b>Effective Hamiltonian</b>", content, count, is_open=True))
+            couplings = [] if self.__do_time_dependent else self.__eliminated_couplings()
+            if couplings:
+                parts.append(folded("Eliminated couplings", couplings_table(couplings), "lowest order"))
+        title = f'<div><b>EffectiveFrame</b> <span class="soft">· {state}</span></div>'
+        return page(title + "".join(parts), plain)
+
+    def __terms(self) -> tuple[dict[Term, dict[int, Any]], list[int]]:
+        """
+        Returns the terms of the effective Hamiltonian with their coefficient for each order, and the orders that are too
+        long for it: showing a frame must not take long. A symbol N_a stands for the number operator of a mode a.
+        """
+        numbers = {N: Symbol(f"N_{mode_of(N).name}", real=True) for N in self.__structure}
+        basis = RDCompositeBasis(self.subspaces) if self.subspaces else None
+        matrices = zip(basis.basis, basis.basis_matrices, strict=True) if basis is not None else []
+        diagonal = {S.One, *(operator for operator, matrix in matrices if sp_Matrix(matrix).is_diagonal())}
+        terms: dict[Term, dict[int, Any]] = {}
+        too_long: list[int] = []
+        for order, expression in self.__Hs_final.items():
+            if not is_quick(group.fn for group in expression.expr):
+                too_long.append(order)
+                continue
+            groups = [
+                (at_occupation(group.fn, numbers) if numbers else group.fn, Mul(*group.inf))
+                for group in from_number_form(expression).expr
+            ]
+            if not is_quick(fn for fn, _ in groups):
+                too_long.append(order)
+                continue
+            for fn, bosonic in groups:
+                if basis is not None:
+                    parts = coefficients(fn, basis)
+                else:
+                    parts = [(S.One, fn[0] if fn.shape == (1, 1) else fn)]
+                for operator, part in parts:
+                    if part != 0:
+                        term = Term(sympify(operator), bosonic, operator in diagonal)
+                        terms.setdefault(term, {})[order] = (
+                            part if isinstance(part, sp_Matrix) else readable(factored(part))
+                        )
+        return in_order(terms), too_long
+
+    def __eliminated_couplings(self) -> list[tuple[str, Expr, Expr]]:
+        """Returns the states, the coupling and the energy gap of each coupling of the lowest order that was eliminated."""
+        order = min((k for k, V in self.__Vs.items() if k > 0 and len(V.expr)), default=None)
+        if order is None:
+            return []
+        numbers = {N: Symbol(f"N_{mode_of(N).name}", real=True) for N in self.__structure}
+        symbols = {number_symbol(N): symbol for N, symbol in numbers.items()}
+        gaps = get_w_delta(self.__Hs[0])
+        dims = [subspace.dim for subspace in self.subspaces or []]
+
+        def name(index: int) -> str:
+            # one number for each subspace, such as 01 for two spins
+            return "".join(map(str, np_unravel_index(index, dims))) if len(dims) > 1 else str(index)
+
+        result = []
+        for group in merged(self.__Vs[order]).expr:
+            change = [int(d) for d in group.delta]
+            first = next((d for d in change if d), 0)
+            for (i, j), element in group.fn.todok().items():
+                if first < 0 or (first == 0 and i >= j):
+                    continue  # the Hermitian conjugate of another one
+                states = f"{name(j)} → {name(i)}" if group.fn.rows > 1 else ""
+                bosons = Term(S.One, Mul(*group.inf), True).description() if first else ""
+                gap = gaps(tuple(group.delta))[i, j].xreplace(symbols)
+                result.append(
+                    (", ".join(filter(None, [states, bosons])), element.xreplace(symbols) * Mul(*group.inf), gap)
+                )
+        return result
 
     def _info(self, message: str) -> None:
         """

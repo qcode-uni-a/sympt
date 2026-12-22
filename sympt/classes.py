@@ -1449,6 +1449,12 @@ class RDBasis:
     def __repr__(self) -> str:
         return f"RDBasis({self.name!r}, dim={self.dim})"
 
+    def _repr_html_(self) -> str:
+        """What a notebook shows: the operators and their matrices."""
+        from sympt.display import basis_html  # it needs this module
+
+        return basis_html(self)
+
     def get_projector_matrices(self) -> list[Matrix]:
         """
         Returns the projector matrices for the basis: the matrix units ``|i><j|``, with a single 1 in row i and
