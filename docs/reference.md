@@ -5,7 +5,7 @@
 ```{eval-rst}
 .. currentmodule:: sympt
 .. autoclass:: EffectiveFrame
-   :members: solve, get_H, energy, interaction, project_bosons, lambdify, rotate, get_U, get_S
+   :members: solve, get_H, check, energy, interaction, project_bosons, lambdify, rotate, get_U, get_S
 ```
 
 ## Symbols, operators and masks

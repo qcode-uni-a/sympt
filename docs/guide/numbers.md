@@ -11,6 +11,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 - the [energy of a state](#energies),
 - the [ZZ interaction, dispersive shift, cross-Kerr interaction and anharmonicity](#interactions),
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
+- [how accurate the result is](#how-accurate-is-it),
 - [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
 
 The example is a pair of coupled transmons:
@@ -71,6 +72,18 @@ frame.interaction(a, a, order=0)
 :::{note}
 The states 0 and 1 of a finite subspace are the first two rows of its matrices. With `omega_z / 2 * sz`, 0 is the state with the *higher* energy, so the dispersive shift gets the opposite sign.
 :::
+
+(how-accurate-is-it)=
+## How accurate is it?
+
+`check` compares the energies with exact ones, from a numerical diagonalization, for the values you are interested in. It returns the largest error for each order, here in GHz:
+
+```{code-cell} ipython3
+frame.solve(max_order=4, method="FD")
+frame.check({omega_1: 4.4, omega_2: 5.0, alpha: 0.25, g: 0.01})
+```
+
+If perturbation theory works, the errors fall from order to order. If they don't, there is a warning: the couplings are too strong, or two states are close to a resonance. The states with up to one boson in each mode are compared. Driven systems aren't supported yet.
 
 (numerical-functions)=
 ## Numerical functions: `lambdify`
