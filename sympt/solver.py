@@ -86,7 +86,7 @@ from sympy import zeros as sp_zeros
 from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
 from sympy.physics.quantum import Dagger
 from sympy.physics.quantum.boson import BosonOp
-from tqdm import tqdm, trange
+from tqdm import tqdm
 
 # Local imports
 from sympt.classes import (
@@ -123,6 +123,27 @@ logger = setup_logger(__name__)
 # The attributes holding results converted from a solve: H, U and S (and their corrections) in each form. A new
 # solve removes them all; S's are also kept apart by `extract_ns`.
 CONVERTED_RESULT = re.compile(r"^(_EffectiveFrame__[HUS]_(operator|matrix|dict)_form\w*|[HUS]|[HUS]_corrections)$")
+
+
+def progress(items, desc, disable=False):
+    """
+    Shows a progress bar for work that takes longer than a second, and removes it when done.
+
+    Parameters
+    ----------
+    items : iterable
+        What is worked through.
+    desc : str
+        What is being done.
+    disable : bool, optional
+        If True, never shows the bar (default is False).
+
+    Returns
+    -------
+    iterable
+        The items.
+    """
+    return tqdm(items, desc=desc, disable=disable, leave=False, delay=1)
 
 
 def raise_degenerate(i, j, Delta):
@@ -658,8 +679,9 @@ class EffectiveFrame:
             Values for symbols ({symbol: value}), substituted into each order of `H` and `V` in `solve`, after the
             perturbative orders have been determined (default is None).
         verbose : bool, optional
-            If False, this frame shows no progress bars and no information messages; warnings and errors are
-            always shown (default is True).
+            If True, shows a progress bar while something takes longer than a second, and says when an input is
+            used differently than one might expect, such as a mask that is ignored. If False, shows neither;
+            warnings and errors are always shown (default is True).
 
         Raises
         ------
@@ -698,8 +720,6 @@ class EffectiveFrame:
         self.verbose = verbose
 
         self.formatter()
-
-        self._info("The EffectiveFrame object has been initialized successfully.")
 
     def __repr__(self):
         """A one-line summary: the subspaces, the bosonic modes, and what was solved."""
@@ -758,7 +778,6 @@ class EffectiveFrame:
             raise ValueError("Subspaces must be provided when the Hamiltonian contains RDOperator objects.")
 
         if isinstance(self.H_input, Matrix):
-            self._info("Creating the EffectiveFrame object with matrix form.")
             if self.V_input is not None and not isinstance(self.V_input, Matrix):
                 raise ValueError("The type of V and H must be the same.")
 
@@ -1029,7 +1048,9 @@ class EffectiveFrame:
         W_delta = get_w_delta(H0_expr)
         get_W = get_W_generator(self.__Ws, self.__Etas)
 
-        for order in trange(1, max_order + 1, desc="Computing the effective Hamiltonian", disable=not self.verbose):
+        for order in progress(
+            range(1, max_order + 1), desc="Computing the effective Hamiltonian", disable=not self.verbose
+        ):
             self.__Ps[order] = Ps(order)
 
             if self.__do_time_dependent:
@@ -1109,9 +1130,6 @@ class EffectiveFrame:
             if CONVERTED_RESULT.match(name):
                 delattr(self, name)
 
-        self._info(
-            "The Hamiltonian has been solved successfully. Please use the get_H method to get the result in the desired form."
-        )
         return self
 
     def __prepare_result(self, O_final, return_form="operator", disable=True):
@@ -1170,7 +1188,7 @@ class EffectiveFrame:
                             ]
                         )
                         * Mul(*mul_group.inf).simplify()
-                        for mul_group in tqdm(O_final.expr, desc="Converting to operator form", disable=disable)
+                        for mul_group in progress(O_final.expr, desc="Converting to operator form", disable=disable)
                     ]
                 )
 
@@ -1178,7 +1196,7 @@ class EffectiveFrame:
             O_final_projected = np_sum(
                 [
                     mul_group.fn[0] * Mul(*mul_group.inf).simplify()
-                    for mul_group in tqdm(O_final.expr, desc="Converting to operator form", disable=disable)
+                    for mul_group in progress(O_final.expr, desc="Converting to operator form", disable=disable)
                 ]
             )
             return O_final_projected
@@ -1188,7 +1206,7 @@ class EffectiveFrame:
                 return S.Zero
             O_matrix_form = sp_zeros(O_final.expr[0].fn.shape[0], O_final.expr[0].fn.shape[1])
 
-            for mul_group in tqdm(O_final.expr, desc="Converting to matrix form", disable=disable):
+            for mul_group in progress(O_final.expr, desc="Converting to matrix form", disable=disable):
                 O_matrix_form += mul_group.fn * Mul(*mul_group.inf).simplify()
 
             if self.subspaces is None and O_final.expr[0].fn.shape[0] == 1:
@@ -1202,7 +1220,7 @@ class EffectiveFrame:
 
             if extra == "operator":
                 if self.subspaces is not None:
-                    for mul_group in tqdm(
+                    for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable
                     ):
                         O_dict_form[Mul(*mul_group.inf)] = np_sum(
@@ -1212,13 +1230,13 @@ class EffectiveFrame:
                             ]
                         )
                 else:
-                    for mul_group in tqdm(
+                    for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable
                     ):
                         O_dict_form[Mul(*mul_group.inf)] = mul_group.fn[0]
 
             elif extra == "matrix":
-                for mul_group in tqdm(O_final.expr, desc="Converting to dictionary (matrix) form", disable=disable):
+                for mul_group in progress(O_final.expr, desc="Converting to dictionary (matrix) form", disable=disable):
                     O_dict_form[Mul(*mul_group.inf)] = mul_group.fn.expand()
 
             else:
@@ -1281,7 +1299,9 @@ class EffectiveFrame:
             # Otherwise, convert each element.
             corrections = {
                 k: self.__prepare_result(v, ret_form)
-                for k, v in tqdm(collection.items(), desc=f"Converting to {ret_form} form", disable=not self.verbose)
+                for k, v in progress(
+                    collection.items(), desc=f"Converting to {ret_form} form", disable=not self.verbose
+                )
             }
             result = sum_func(list(corrections.values()))
             setattr(self, corr_cache_attr, corrections)
@@ -1305,7 +1325,7 @@ class EffectiveFrame:
 
             corrections = {
                 k: self.__prepare_result(v, new_ret_form)
-                for k, v in tqdm(
+                for k, v in progress(
                     collection.items(), desc=f"Converting to dictionary of {extra} form", disable=not self.verbose
                 )
             }
@@ -1597,7 +1617,7 @@ class EffectiveFrame:
 
         H_rotated = {0: Os.get(0, Expression())}
 
-        for order in trange(1, max_order + 1, desc="Rotating the expression", disable=not self.verbose):
+        for order in progress(range(1, max_order + 1), desc="Rotating the expression", disable=not self.verbose):
             H_rotated_order = [
                 Os.get(order, Expression()),
                 (self.__Up[order] * Os.get(0, Expression())),
