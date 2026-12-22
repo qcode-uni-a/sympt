@@ -14,7 +14,7 @@
 ## Installation
 
 ```bash
-pip install sympt
+pip install sympt          # or sympt[plot], for plots with matplotlib
 ```
 
 SymPT needs Python 3.12 or newer.
