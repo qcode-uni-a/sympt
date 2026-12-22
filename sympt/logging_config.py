@@ -15,13 +15,13 @@ class ColoredFormatter(logging.Formatter):
         logging.CRITICAL: Fore.MAGENTA,
     }
 
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         color = self.LEVEL_COLORS.get(record.levelno, "")
         message = super().format(record)
         return f"{color}{message}{Style.RESET_ALL}"
 
 
-def setup_logger(name, level=logging.INFO):
+def setup_logger(name: str, level: int = logging.INFO) -> logging.Logger:
     """
     Sets up and returns a logger with a colored formatter.
 

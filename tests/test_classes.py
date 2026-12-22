@@ -4,14 +4,14 @@ import pickle
 import pytest
 from numpy import all as np_all
 from numpy import array as np_array
-from sympy import I, Matrix, Rational, kronecker_product, symbols
+from sympy import Expr, I, Matrix, Rational, kronecker_product, symbols
 from sympy import zeros as sp_zeros
 
 from sympt import Block, BosonOp, Dagger, Expression, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
 from sympt.classes import substitute
 
 
-def test_RDSymbol():
+def test_RDSymbol() -> None:
     x = RDSymbol("x", real=True, order=2)
     assert x.name == "x"
     assert x.is_real
@@ -24,7 +24,7 @@ def test_RDSymbol():
     assert list(group_by_order(z.conjugate()).keys())[0] == 1
 
 
-def test_RDSymbol_order_is_part_of_the_symbol():
+def test_RDSymbol_order_is_part_of_the_symbol() -> None:
     # a second symbol with the same name and another order is a different symbol: it must not
     # change the first one, nor expressions built with it
     g1 = RDSymbol("g_same_name", order=1, real=True)
@@ -38,7 +38,7 @@ def test_RDSymbol_order_is_part_of_the_symbol():
     assert RDSymbol("g_same_name", order=1, real=True) is g1
 
 
-def test_RDSymbol_copies_keep_the_order():
+def test_RDSymbol_copies_keep_the_order() -> None:
     g = RDSymbol("g_copied", order=2, real=True)
     for copied in (copy.copy(g), copy.deepcopy(g), pickle.loads(pickle.dumps(g))):
         assert copied == g
@@ -46,7 +46,7 @@ def test_RDSymbol_copies_keep_the_order():
     assert pickle.loads(pickle.dumps(t)) == t  # a reserved name
 
 
-def test_RDBasis():
+def test_RDBasis() -> None:
     Spin = RDBasis("sigma", 2)
     assert Spin.name == "sigma"
 
@@ -85,7 +85,7 @@ def test_RDBasis():
     assert (Projectors.project(Matrix([[0, 0], [0, 1]])) - P3).cancel() == 0
 
 
-def test_RDCompositeBasis():
+def test_RDCompositeBasis() -> None:
     Spin = RDBasis("sigma", 2)
     Projectors = RDBasis("P", 2, projector_form=True)
     Composite = RDCompositeBasis([Spin, Projectors])
@@ -94,7 +94,7 @@ def test_RDCompositeBasis():
     assert (Composite.project(expr) - Projectors.basis[0]).cancel() == 0
 
 
-def test_MulGroup():
+def test_MulGroup() -> None:
     omega = RDSymbol("omega", real=True, order=0)
     a = BosonOp("a")
     ad = Dagger(a)
@@ -123,13 +123,13 @@ def test_MulGroup():
     assert np_all(multiplication.Ns == [ad * a, bd * b])
 
 
-def test_mulgroup_is_diagonal():
+def test_mulgroup_is_diagonal() -> None:
     # an off-diagonal group returned None instead of False
     assert MulGroup(Matrix([[1, 0], [0, 2]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is True
     assert MulGroup(Matrix([[0, 1], [1, 0]]), np_array([1]), np_array([0]), np_array([1])).is_diagonal() is False
 
 
-def test_block_sums_keep_their_subspaces():
+def test_block_sums_keep_their_subspaces() -> None:
     spin = RDBasis("sigma_mask", dim=2)
     s0, sx, sy, sz = spin.basis
     a = BosonOp("a_mask")
@@ -147,7 +147,7 @@ def test_block_sums_keep_their_subspaces():
         (b1 + b2) + other
 
 
-def test_mulgroup_times_expression():
+def test_mulgroup_times_expression() -> None:
     # term by term; it used to raise a TypeError
     x = RDSymbol("x_mul", order=0, real=True)
     one = MulGroup(Matrix([[x]]), np_array([1]), np_array([0]), np_array([1]))
@@ -157,7 +157,7 @@ def test_mulgroup_times_expression():
     assert [term.fn for term in product.expr] == [Matrix([[2 * x]])] * 2
 
 
-def test_project_checks_the_shape():
+def test_project_checks_the_shape() -> None:
     # a 1x1 matrix used to broadcast silently (giving sigma_0 + sigma_1)
     spin = RDBasis("sigma_shape", dim=2)
     composite = RDCompositeBasis([spin, RDBasis("tau_shape", dim=2)])
@@ -167,19 +167,19 @@ def test_project_checks_the_shape():
         assert basis.project(Matrix.eye(dim)) != 0
 
 
-def test_substitute_is_subs():
+def test_substitute_is_subs() -> None:
     x, y, z = symbols("x y z")
     matrix = Matrix([[x * y + z, x**2], [y / z, 1]])
     for substitutions in ({x: 2, y: 3.5, z: Rational(1, 3)}, {x: y, y: 2}, {x * y: z}, {}):
         assert substitute(matrix, substitutions) == matrix.subs(substitutions)
 
 
-def test_simplify_adds_up_equal_groups():
+def test_simplify_adds_up_equal_groups() -> None:
     x, y = RDSymbol("x_sum", order=0), RDSymbol("y_sum", order=0)
     a = BosonOp("a")
     N = np_array([Dagger(a) * a])
 
-    def group(fn, inf, delta):
+    def group(fn: Expr, inf: Expr, delta: int) -> MulGroup:
         return MulGroup(Matrix([[fn, 1]]), np_array([inf]), np_array([delta]), N)
 
     groups = [group(x, a, -1), group(y, a, -1), group(-x, a, -1), group(y, Dagger(a), 1)]

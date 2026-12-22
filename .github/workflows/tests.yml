@@ -1,4 +1,4 @@
-# The pre-commit hooks (lint, format), tests on every supported Python with the newest
+# The pre-commit hooks (lint, format), the type hints, tests on every supported Python with the newest
 # dependencies (and on the oldest Python with the oldest versions pyproject.toml allows, so
 # its lower bounds stay true), the example notebooks, and the package build. Weekly as
 # well: the dependencies are open ranges, so a new release that breaks sympt shows up here
@@ -31,16 +31,29 @@ jobs:
     - uses: astral-sh/setup-uv@v10.4.2
     - run: uvx pre-commit run --all-files --show-diff-on-failure
 
+  types:
+    name: Type hints (ty)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: "3.15"
+        activate-environment: true
+    - run: uv pip install . --group test
+    # a fixed version: ty's checks change between releases
+    - run: uvx ty@1.5.0 check --output-format github
+
   test:
     name: Python ${{ matrix.python }}${{ matrix.resolution == 'lowest-direct' && ', oldest dependencies' || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python: [ "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        python: [ "3.12", "3.13", "3.14", "3.15" ]
         resolution: [ "highest" ]
         include:
-          - python: "3.11"
+          - python: "3.12"
             resolution: "lowest-direct"
     steps:
     - uses: actions/checkout@v7

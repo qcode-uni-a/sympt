@@ -11,7 +11,6 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -30,7 +29,7 @@ dynamic = ["version"]
 license = { file = "LICENSE" }
 name = "sympt"
 readme = { file = "README.md", content-type = "text/markdown" }
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 [project.urls]
 Repository = "https://github.com/qcode-uni-a/sympt"
@@ -50,6 +49,13 @@ version = {attr = "sympt.__version__"}
 test = ["pytest>=8"]
 examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 
+# the type hints are part of the package: editors and type checkers use them
+[tool.setuptools.package-data]
+sympt = ["py.typed"]
+
+[tool.ty.src]
+include = ["sympt", "tests"]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = [
@@ -61,8 +67,10 @@ line-length = 120
 
 [tool.ruff.lint]
 # ruff's defaults (pyflakes, and the pycodestyle rules the formatter doesn't cover), sorted
-# imports, and explicit absolute imports only: no `from .x import`, no `import *`
-select = ["E4", "E7", "E9", "F", "I", "TID252"]
+# imports, explicit absolute imports only (no `from .x import`, no `import *`), the syntax of
+# the oldest Python supported (UP), and type hints on every function (ANN; `Any` is fine)
+select = ["ANN", "E4", "E7", "E9", "F", "I", "TID252", "UP"]
+ignore = ["ANN401"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -72,4 +80,4 @@ known-first-party = ["sympt"]
 
 [tool.ruff.lint.per-file-ignores]
 # the examples are physics: short names like `l`, small lambdas
-"examples/*" = ["E731", "E741"]
+"examples/*" = ["ANN", "E731", "E741"]

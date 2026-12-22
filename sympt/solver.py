@@ -46,14 +46,19 @@ To Do:
 [ ] The result preparation (__prepare_result) can be optimized by parallelizing the conversion to matrix form.
 """
 
+from __future__ import annotations
+
 # Standard library imports
 import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import copy
+from typing import Any, Literal, NoReturn, overload
 
 # Third-party imports
 from numpy import all as np_all
 from numpy import any as np_any
 from numpy import array as np_array
+from numpy import ndarray as np_ndarray
 from numpy import nonzero as np_nonzero
 from numpy import prod as np_prod
 from numpy import sum as np_sum
@@ -61,6 +66,7 @@ from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import Add as sp_Add
 from sympy import (
+    Expr,
     Float,
     I,
     ImmutableDenseMatrix,
@@ -125,7 +131,15 @@ logger = setup_logger(__name__)
 CONVERTED_RESULT = re.compile(r"^(_EffectiveFrame__[HUS]_(operator|matrix|dict)_form\w*|[HUS]|[HUS]_corrections)$")
 
 
-def progress(items, desc, disable=False):
+# The forms of a result (see `EffectiveFrame.get_H`). The matrix form is typed as a matrix `| Any`: it is a scalar for a
+# 1x1 Hamiltonian without subspaces, which no one else should have to check for. The keys of a dict form are `Any`, so
+# that the terms without bosons can be read with `[1]`.
+type DictForm = Literal["dict", "dict_operator", "dict_matrix"]
+type ReturnForm = Literal["operator", "matrix"] | DictForm
+type Method = Literal["SW", "FD", "ACE", "sw", "fd", "ace"]
+
+
+def progress[Item](items: Iterable[Item], desc: str, disable: bool = False) -> Iterable[Item]:
     """
     Shows a progress bar for work that takes longer than a second, and removes it when done.
 
@@ -146,7 +160,7 @@ def progress(items, desc, disable=False):
     return tqdm(items, desc=desc, disable=disable, leave=False, delay=1)
 
 
-def raise_degenerate(i, j, Delta):
+def raise_degenerate(i: Any, j: Any, Delta: np_ndarray) -> NoReturn:
     """
     Raises the error for a coupling that cannot be eliminated because its energy denominator is zero.
 
@@ -168,7 +182,7 @@ def raise_degenerate(i, j, Delta):
     )
 
 
-def get_Eta(W_delta, P_, correct_denominator=False):
+def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bool = False) -> Expression:
     """
     Computes the anti-Hermitian part Eta of the transformation at one order.
 
@@ -251,7 +265,7 @@ def get_Eta(W_delta, P_, correct_denominator=False):
     return Eta
 
 
-def mode_of(number_operator):
+def mode_of(number_operator: Expr) -> BosonOp:
     """
     Returns the annihilation operator of a mode's number operator ``Dagger(a) * a``.
 
@@ -268,7 +282,7 @@ def mode_of(number_operator):
     return next(op for op in number_operator.atoms(BosonOp) if op.is_annihilation)
 
 
-def order_hint(expression):
+def order_hint(expression: Expression) -> str:
     """
     Explains how to give a coupling its perturbative order, naming the zeroth-order symbols of the terms.
 
@@ -292,7 +306,7 @@ def order_hint(expression):
     )
 
 
-def number_state_value(operator, n):
+def number_state_value(operator: Expr, n: Expr) -> Expr:
     """
     Computes ``<n| operator |n>`` for a product of the bosonic operators of one mode.
 
@@ -321,7 +335,7 @@ def number_state_value(operator, n):
     return value if m == n else S.Zero
 
 
-def at_occupation(fn, occupations):
+def at_occupation(fn: Any, occupations: Mapping[Expr, Any]) -> Any:
     """
     Evaluates a function of number operators for given numbers of bosons.
 
@@ -348,7 +362,7 @@ def at_occupation(fn, occupations):
     return fn.xreplace(pairs)
 
 
-def exact(expr):
+def exact(expr: Expr | complex) -> Expr:
     """
     Replaces the Floats of an energy denominator by rationals, as ``nsimplify`` does, but faster.
 
@@ -368,7 +382,7 @@ def exact(expr):
         The expression without Floats.
     """
     expr = sympify(expr)
-    if expr.is_Float:
+    if isinstance(expr, Float):
         decimal = Rational(str(expr))
         fraction = decimal.limit_denominator(1000)
         return fraction if str(Float(fraction, precision=expr._prec)) == str(expr) else decimal
@@ -377,7 +391,7 @@ def exact(expr):
     return sp_nsimplify(expr)
 
 
-def w_uv_delta(H0_expr, uu, vv, Delta):
+def w_uv_delta(H0_expr: Expression, uu: int, vv: int, Delta: np_ndarray) -> Expr:
     """
     Computes the energy denominator of one matrix element, used to eliminate it.
 
@@ -398,7 +412,7 @@ def w_uv_delta(H0_expr, uu, vv, Delta):
         E_uu(N) - E_vv(N - Delta): the energy of state uu minus that of state vv, with the number operators N of
         the second one shifted by Delta.
     """
-    E = 0
+    E = S.Zero
     for mul_group in H0_expr.expr:
         Ns = np_vectorize(sp_simplify)(mul_group.inf)
         # integer exponents: a float array made every exponent a Float (N**1.0) that nsimplify then had to undo
@@ -420,7 +434,7 @@ def w_uv_delta(H0_expr, uu, vv, Delta):
     return E.expand().simplify()
 
 
-def get_w_delta(H0_expr):
+def get_w_delta(H0_expr: Expression) -> memoized:
     """
     Returns a cached function giving the matrix of energy denominators for a boson shift.
 
@@ -432,14 +446,14 @@ def get_w_delta(H0_expr):
     Returns
     -------
     memoized
-        A function `w_delta(delta)` that takes the boson shift as a tuple of int and returns an object ndarray
-        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, delta)`.
+        A function `w_delta(shift)` that takes the boson shift as a tuple of int and returns an object ndarray
+        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, shift)`.
         The diagonal is left 0 when the shift is zero. Results are cached per shift.
     """
     fin_shape = H0_expr.expr[0].fn.shape
 
-    def w_delta(delta):
-        delta = np_array(delta)
+    def w_delta(shift: tuple[Any, ...]) -> np_ndarray:
+        delta = np_array(shift)
         res = np_zeros(fin_shape, dtype=object)
         for uu in range(fin_shape[0]):
             for vv in range(fin_shape[1]):
@@ -451,7 +465,13 @@ def get_w_delta(H0_expr):
     return memoized(w_delta)
 
 
-def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
+def get_P_generator(
+    Hs_memory: Mapping[int, Expression],
+    Vs_memory: Mapping[int, Expression],
+    Ws_memory: Mapping[int, Sequence[Expression]],
+    Etas_memory: Mapping[int, Expression],
+    Ps_memory: Mapping[int, Sequence[Expression]],
+) -> memoized:
     """
     Returns a cached function giving, for each order, the terms of the rotated Hamiltonian known from lower orders.
 
@@ -484,7 +504,7 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
     # Vs contains only the B_(H) terms (the parts to remove)
 
     @memoized
-    def W(i, j):
+    def W(i: int, j: int) -> tuple[Expression, Expression]:
         if i not in Hs_memory and i not in Vs_memory:
             return Expression(), Expression()
         W_to_remove, W_to_keep = Ws_memory[j]
@@ -500,7 +520,7 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
         return Wij_to_remove, Wij_to_keep
 
     @memoized
-    def E(i, j):
+    def E(i: int, j: int) -> tuple[Expression, Expression]:
         if i == 0:
             return Ps_memory[j][0], Expression()
         if i not in Hs_memory and i not in Vs_memory:
@@ -512,7 +532,7 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
         return Eij_to_remove, Eij_to_keep
 
     @memoized
-    def WE_we(i, j, k):
+    def WE_we(i: int, j: int, k: int) -> tuple[Expression, Expression]:
         W_to_remove, W_to_keep = W(j, i)
         E_to_remove, E_to_keep = E(j, i)
 
@@ -538,7 +558,7 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
         # term = term + term.dagger()
         return term_to_remove, term_to_keep
 
-    def P_uu_vv_delta(order):
+    def P_uu_vv_delta(order: int) -> tuple[Expression, Expression]:
 
         P_to_keep = Hs_memory.get(order, Expression())
         P_to_remove = Vs_memory.get(order, Expression())
@@ -564,7 +584,7 @@ def get_P_generator(Hs_memory, Vs_memory, Ws_memory, Etas_memory, Ps_memory):
     return memoized(P_uu_vv_delta)
 
 
-def get_W_generator(Ws_memory, Eta_memory):
+def get_W_generator(Ws_memory: Mapping[int, Sequence[Expression]], Eta_memory: Mapping[int, Expression]) -> memoized:
     """
     Returns a cached function giving the Hermitian part W of the transformation at each order.
 
@@ -583,7 +603,7 @@ def get_W_generator(Ws_memory, Eta_memory):
         A function `get_W(order)` returning the pair (W_to_remove, W_to_keep) of Expressions for that order.
     """
 
-    def get_W(order):
+    def get_W(order: int) -> tuple[Expression, Expression]:
         W_to_remove, W_to_keep = Expression(), Expression()
         for i, j in T(order, 2):
             Wi_to_remove, Wi_to_keep = Ws_memory.get(i, (Expression(), Expression()))
@@ -659,7 +679,21 @@ class EffectiveFrame:
         Transforms an operator into the effective frame, U expr U^dagger.
     """
 
-    def __init__(self, H, V=None, subspaces=None, symbol_values=None, verbose=True):
+    H: Any
+    U: Any
+    S: Any
+    H_corrections: dict[int, Any]
+    U_corrections: dict[int, Any]
+    S_corrections: dict[int, Any]
+
+    def __init__(
+        self,
+        H: Expr | Matrix,
+        V: Expr | Matrix | None = None,
+        subspaces: RDBasis | Sequence[RDBasis] | None = None,
+        symbol_values: Mapping[Any, Any] | None = None,
+        verbose: bool = True,
+    ) -> None:
         """
         Initializes the EffectiveFrame object.
 
@@ -706,14 +740,13 @@ class EffectiveFrame:
         self.V_input = V.subs(sint_cost_dict) if V is not None else V
 
         self.symbol_values = symbol_values
-        self.__do_substitute = symbol_values is not None
 
         del v
         del sint_cost_dict
 
         self.subspaces = as_subspaces(subspaces)
-        self.__solved = None  # (method, max_order) of the last solve
-        self.__return_form = "operator"
+        self.__solved: tuple[str, int] | None = None  # (method, max_order) of the last solve
+        self.__return_form: Literal["operator", "matrix"] = "operator"
         self.__structure = count_bosonic_subspaces(self.H_input)
         self.commutation_relations = self.get_commutation_relations()
 
@@ -721,14 +754,14 @@ class EffectiveFrame:
 
         self.formatter()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         """A one-line summary: the subspaces, the bosonic modes, and what was solved."""
         finite = ", ".join(f"{s.name} (dim {s.dim})" for s in self.subspaces or []) or "none"
         bosons = ", ".join(str(mode_of(N).name) for N in self.__structure) or "none"
         solved = "not solved yet" if self.__solved is None else "solved with {} to order {}".format(*self.__solved)
         return f"<EffectiveFrame: subspaces {finite}; bosons {bosons}; {solved}>"
 
-    def _info(self, message):
+    def _info(self, message: str) -> None:
         """
         Logs an information message if this frame is verbose. (Each frame decides for itself: setting the shared
         logger's level for a quiet frame used to silence every later frame too.)
@@ -741,7 +774,25 @@ class EffectiveFrame:
         if self.verbose:
             logger.info(message)
 
-    def get_commutation_relations(self):
+    def __check_solved(self) -> int:
+        """
+        Checks that there is a result to read.
+
+        Returns
+        -------
+        int
+            The order solved for.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run, or stopped with an error.
+        """
+        if self.__solved is None:
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        return self.__solved[1]
+
+    def get_commutation_relations(self) -> dict[Expr, Expr]:
         """
         Returns the bosonic commutation relations of the Hamiltonian's bosonic modes.
 
@@ -762,7 +813,7 @@ class EffectiveFrame:
         commutation_relations = dict(zip(keys, Ns + 1)) if self.__structure != {} else {}
         return commutation_relations
 
-    def formatter(self):
+    def formatter(self) -> None:
         """
         Checks that `H`, `V` and `subspaces` fit together and sets the default return form.
 
@@ -795,7 +846,9 @@ class EffectiveFrame:
                     f"{self.H_input.shape[0]}."
                 )
 
-    def __checks_and_prepare_solver(self, method, mask, max_order=2):
+    def __checks_and_prepare_solver(
+        self, method: str, mask: Block | Blocks | None, max_order: int = 2
+    ) -> tuple[Expression, Callable[[int], Sequence[Expression]]]:
         """
         Checks the input for `method` and `mask`, and prepares the solver.
 
@@ -813,8 +866,8 @@ class EffectiveFrame:
         if method not in ["SW", "FD", "ACE"]:
             raise ValueError("Invalid method. Please choose one of the following: SW, FD, ACE.")
 
-        self.__H_old = copy(self.H_input)
-        self.__V_old = copy(self.V_input)
+        self.__H_old: Any = copy(self.H_input)
+        self.__V_old: Any = copy(self.V_input)
 
         # Check if the perturbative interaction is provided
         if method == "SW":
@@ -824,7 +877,7 @@ class EffectiveFrame:
                     "The perturbative interaction must be provided for the regular Schrieffer-Wolff transformation"
                 )
 
-            def b_p(ps):
+            def b_p(ps: Sequence[Expression]) -> Sequence[Expression]:
                 return ps
 
         # Check if the mask is used in the full diagonalization mode
@@ -834,7 +887,7 @@ class EffectiveFrame:
                 # If the mask is used in the full diagonalization mode, it will be ignored
                 self._info("The mask is not used in the full diagonalization mode and it will be ignored")
 
-            def b_p(x):
+            def b_p(x: Sequence[Expression]) -> Sequence[Expression]:
                 return separate_diagonal_off_diagonal(x[0] + x[1])
 
         # Check if the perturbative interaction will be added to the full Hamiltonian
@@ -850,17 +903,18 @@ class EffectiveFrame:
             mask = mask + mask.hermitian()
             if isinstance(mask, Block):
                 mask = Blocks(np_array([mask]), subspaces=mask.subspaces)
+            names = [subspace.name for subspace in self.subspaces or []]
             # Check if the order of the subspaces in the mask is the same as the order of the subspaces in the Hamiltonian
-            if mask.subspaces is not None and mask.subspaces != [subspace.name for subspace in self.subspaces]:
+            if mask.subspaces is not None and mask.subspaces != names:
                 raise ValueError(
                     "The mask must be defined on the Hamiltonian's subspaces, in the same order: pass subspaces= to its "
-                    f"Blocks. Hamiltonian: {[subspace.name for subspace in self.subspaces]}, mask: {mask.subspaces}."
+                    f"Blocks. Hamiltonian: {names}, mask: {mask.subspaces}."
                 )
 
             # Add the structure of the bosonic subspaces to the mask
             mask.add_structure(self.__structure)
 
-            def b_p(x):
+            def b_p(x: Sequence[Expression]) -> Sequence[Expression]:
                 return mask.apply_mask(x[0] + x[1])
 
         elif method == "ACE" and mask is None:
@@ -887,11 +941,10 @@ class EffectiveFrame:
                     raise ValueError(
                         "The provided Hamiltonian contains zeroth order terms outside the diagonal. Rotate your system to avoid this behaviour (note that by definition H0 must be solvable)"
                     )
-            if self.__Vs.get(0) is not None:
+            tmp_V0_expr = self.__Vs.get(0)
+            if tmp_V0_expr is not None:
                 # Check if the zeroth order of the perturbative interaction is zero
-                raise ValueError(
-                    f"The perturbation V has terms of order 0: {self.__Vs.get(0)}. {order_hint(self.__Vs.get(0))}"
-                )
+                raise ValueError(f"The perturbation V has terms of order 0: {tmp_V0_expr}. {order_hint(tmp_V0_expr)}")
             for key in list(self.__Vs.keys()):  # iterating through orders of Vs
                 tmp_Vs = self.__Vs[key]
                 for mulgroup in tmp_Vs.expr:
@@ -925,11 +978,11 @@ class EffectiveFrame:
             raise ValueError("The provided Hamiltonian contains no diagonal zeroth order term.")
 
         # Apply the commutation relations to the zeroth-order Hamiltonian
-        H0_expr = apply_commutation_relations(self.__Hs.get(0) + Expression(), self.commutation_relations).simplify()
+        H0_expr = apply_commutation_relations(self.__Hs[0] + Expression(), self.commutation_relations).simplify()
         if H0_expr.is_time_dependent:
             raise ValueError("The zeroth order of the Hamiltonian must be time-independent.")
-        self.__do_time_dependent = np_any([v.is_time_dependent for k, v in self.__Hs.items() if k != 0]) or np_any(
-            [v.is_time_dependent for k, v in self.__Vs.items() if k != 0]
+        self.__do_time_dependent = any(
+            v.is_time_dependent for terms in (self.__Hs, self.__Vs) for k, v in terms.items() if k != 0
         )
 
         if self.__do_time_dependent:
@@ -973,34 +1026,43 @@ class EffectiveFrame:
             self.__frequency_order = int(self.__frequency_order)
             self.__is_frequency_perturbative = self.__frequency_order > 0
 
-        if self.__do_substitute:
+        if self.symbol_values is not None:
             self._info("Substituting the symbol values in the Hamiltonian and perturbative interactions.")
             self.__Hs = {k: v.subs(self.symbol_values) for k, v in self.__Hs.items()}
             self.__Vs = {k: v.subs(self.symbol_values) for k, v in self.__Vs.items()}
 
-            H0_expr = self.__Hs.get(0)
+            H0_expr = self.__Hs[0]
 
         # Write the bosonic parts of the zeroth-order Hamiltonian with number operators
         H0_expr, self.__ns = extract_ns(H0_expr, self.__structure)
         H0_expr = H0_expr.simplify()
 
         # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P, Q and the result
-        self.__Up = {0: Expression()}
-        self.__Upc = {0: Expression()}
-        self.__Ws = {0: (Expression(), Expression()), 1: (Expression(), Expression())}
-        self.__dtWs = {0: (Expression(), Expression()), 1: (Expression(), Expression())}
+        self.__Up: dict[int, Any] = {0: Expression()}
+        self.__Upc: dict[int, Any] = {0: Expression()}
+        self.__Ws: dict[int, Sequence[Expression]] = {0: (Expression(), Expression()), 1: (Expression(), Expression())}
+        self.__dtWs: dict[int, Sequence[Expression]] = {
+            0: (Expression(), Expression()),
+            1: (Expression(), Expression()),
+        }
         self.__Etas = {0: Expression()}
         self.__dtEtas = {0: Expression()}
-        self.__Ps = {0: (Expression(), Expression())}
-        self.__Qs = {0: Expression()}
+        self.__Ps: dict[int, Sequence[Expression]] = {0: (Expression(), Expression())}
+        self.__Qs: dict[int, Any] = {0: Expression()}
         self.__Hs_final = {0: H0_expr}
 
-        def B_P(order):
+        def B_P(order: int) -> Sequence[Expression]:
             return b_p(self.__Ps[order])
 
         return H0_expr, B_P
 
-    def solve(self, max_order=2, method="SW", mask=None, extract_ns=False):
+    def solve(
+        self,
+        max_order: int = 2,
+        method: Method = "SW",
+        mask: Block | Blocks | None = None,
+        extract_ns: bool = False,
+    ) -> EffectiveFrame:
         """
         Computes the transformation and the effective Hamiltonian up to the specified order.
 
@@ -1040,6 +1102,10 @@ class EffectiveFrame:
             non-integer orders, the mask's subspaces are in a different order, or a coupling can't be eliminated
             because its energy denominator vanishes.
         """
+
+        # until this solve is complete there is no result, also none of an earlier one: after an error, get_H used to
+        # return the orders computed so far
+        self.__solved = None
 
         # Prepare the Hamiltonians and perturbative interactions
         H0_expr, B_P = self.__checks_and_prepare_solver(method, mask, max_order)
@@ -1102,8 +1168,9 @@ class EffectiveFrame:
             self.__Ws[order] = [
                 apply_commutation_relations(W_t, self.commutation_relations).simplify() for W_t in get_W(order)
             ]
-            self.__Up[order] = np_sum(self.__Ws.get(order, (Expression(), Expression()))) + self.__Etas[order]
-            self.__Upc[order] = np_sum(self.__Ws.get(order, (Expression(), Expression()))) - self.__Etas[order]
+            W_to_remove, W_to_keep = self.__Ws[order]
+            self.__Up[order] = W_to_remove + W_to_keep + self.__Etas[order]
+            self.__Upc[order] = W_to_remove + W_to_keep - self.__Etas[order]
 
             perturbative_order = order + self.__frequency_order if self.__do_time_dependent else order
 
@@ -1121,7 +1188,6 @@ class EffectiveFrame:
             self.__Up = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Up.items()}
 
         # Store the results
-        self.__max_order = max_order
         self.__has_mask = mask is not None
         self.__solved = (method.upper(), max_order)
 
@@ -1132,7 +1198,7 @@ class EffectiveFrame:
 
         return self
 
-    def __prepare_result(self, O_final, return_form="operator", disable=True):
+    def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
         """
         Prepares the result for the effective Hamiltonian or an operator after solving or rotating.
 
@@ -1252,7 +1318,14 @@ class EffectiveFrame:
             + ", ".join(["operator", "matrix", "dict", "dict_operator", "dict_matrix"])
         )
 
-    def _convert_form(self, collection, ret_form, cache_attrs, result_attr, corrections_attr):
+    def _convert_form(
+        self,
+        collection: Mapping[int, Expression],
+        ret_form: str,
+        cache_attrs: Mapping[str, tuple[str, str]],
+        result_attr: str,
+        corrections_attr: str,
+    ) -> Any:
         """
         Helper method that converts a dictionary of corrections into the desired form
         and stores the final result and corrections on the provided attributes.
@@ -1346,7 +1419,15 @@ class EffectiveFrame:
                 "Invalid return form. Please choose either: operator, matrix, dict, dict_operator, or dict_matrix."
             )
 
-    def get_H(self, return_form=None):
+    @overload
+    def get_H(self, return_form: None = None) -> Expr | ImmutableDenseMatrix: ...
+    @overload
+    def get_H(self, return_form: Literal["operator"]) -> Expr: ...
+    @overload
+    def get_H(self, return_form: Literal["matrix"]) -> ImmutableDenseMatrix | Any: ...
+    @overload
+    def get_H(self, return_form: DictForm) -> dict[Any, Any]: ...
+    def get_H(self, return_form: ReturnForm | None = None) -> Any:
         """
         Returns the effective Hamiltonian, summed over all orders up to the order solved for.
 
@@ -1359,8 +1440,9 @@ class EffectiveFrame:
             subspaces, 'operator' otherwise.
                 - 'operator': a sympy expression in the finite operators (RDOperator) and bosonic operators. A
                   matrix Hamiltonian larger than 1x1 without subspaces gets a finite subspace named "f" for this.
-                - 'matrix': a sympy Matrix on the finite subspaces, whose elements can contain bosonic operators
-                  (a scalar for a 1x1 Hamiltonian without subspaces).
+                - 'matrix': an immutable sympy matrix on the finite subspaces, whose elements can contain bosonic
+                  operators (a scalar for a 1x1 Hamiltonian without subspaces). `sympy.Matrix(H)` makes a copy that
+                  can be changed.
                 - 'dict_operator': a dict {bosonic operators (1 if none): finite part in operator form}.
                 - 'dict_matrix': a dict {bosonic operators (1 if none): finite part as a Matrix}.
                 - 'dict': 'dict_operator' or 'dict_matrix', following the default form.
@@ -1377,8 +1459,7 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Hs_final"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        self.__check_solved()
         return_form = self.__return_form if return_form is None else return_form
         # Filter out entries with empty expressions.
         self.__Hs_final = {k: v for k, v in self.__Hs_final.items() if v.expr.shape[0] != 0}
@@ -1391,7 +1472,15 @@ class EffectiveFrame:
         # The helper stores the final result in self.H and the corrections in self.H_corrections.
         return self._convert_form(self.__Hs_final, return_form, cache_attrs, "H", "H_corrections")
 
-    def get_U(self, return_form=None):
+    @overload
+    def get_U(self, return_form: None = None) -> Expr | ImmutableDenseMatrix: ...
+    @overload
+    def get_U(self, return_form: Literal["operator"]) -> Expr: ...
+    @overload
+    def get_U(self, return_form: Literal["matrix"]) -> ImmutableDenseMatrix | Any: ...
+    @overload
+    def get_U(self, return_form: DictForm) -> dict[Any, Any]: ...
+    def get_U(self, return_form: ReturnForm | None = None) -> Any:
         """
         Returns the unitary transformation U to the effective frame, up to the order solved for.
 
@@ -1416,8 +1505,7 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        self.__check_solved()
 
         # Make a copy of U and replace U[0] with an identity operator.
         U = self.__Up.copy()
@@ -1438,7 +1526,15 @@ class EffectiveFrame:
         # The helper stores the final result in self.U and the corrections in self.U_corrections.
         return self._convert_form(U, return_form, cache_attrs, "U", "U_corrections")
 
-    def get_S(self, return_form=None, extract_ns=False):
+    @overload
+    def get_S(self, return_form: None = None, extract_ns: bool = False) -> Expr | ImmutableDenseMatrix: ...
+    @overload
+    def get_S(self, return_form: Literal["operator"], extract_ns: bool = False) -> Expr: ...
+    @overload
+    def get_S(self, return_form: Literal["matrix"], extract_ns: bool = False) -> ImmutableDenseMatrix | Any: ...
+    @overload
+    def get_S(self, return_form: DictForm, extract_ns: bool = False) -> dict[Any, Any]: ...
+    def get_S(self, return_form: ReturnForm | None = None, extract_ns: bool = False) -> Any:
         """
         Returns the anti-Hermitian generator S of the transformation, up to the order solved for.
 
@@ -1466,11 +1562,10 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        solved_order = self.__check_solved()
 
         self.__S = {0: Expression()}
-        for order in range(1, self.__max_order + 1):
+        for order in range(1, solved_order + 1):
             self.__S[order] = -self.__Etas.get(order, Expression())
             for theta in P(order):
                 if len(theta) % 2 == 0:
@@ -1495,7 +1590,31 @@ class EffectiveFrame:
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(self.__S, return_form, cache_attrs, "S", "S_corrections")
 
-    def project_bosons(self, n=0, order=None, return_form=None):
+    @overload
+    def project_bosons(
+        self, n: int | Expr | dict[BosonOp, Any] = 0, order: int | None = None, return_form: None = None
+    ) -> Expr | Matrix: ...
+    @overload
+    def project_bosons(
+        self, n: int | Expr | dict[BosonOp, Any] = 0, order: int | None = None, *, return_form: Literal["operator"]
+    ) -> Expr: ...
+    @overload
+    def project_bosons(
+        self, n: int | Expr | dict[BosonOp, Any] = 0, order: int | None = None, *, return_form: Literal["matrix"]
+    ) -> Matrix | Any: ...
+    @overload
+    def project_bosons(
+        self,
+        n: int | Expr | dict[BosonOp, Any] = 0,
+        order: int | None = None,
+        return_form: Literal["operator", "matrix"] = ...,
+    ) -> Any: ...
+    def project_bosons(
+        self,
+        n: int | Expr | dict[BosonOp, Any] = 0,
+        order: int | None = None,
+        return_form: Literal["operator", "matrix"] | None = None,
+    ) -> Any:
         """
         Returns the effective Hamiltonian in a state with a fixed number of bosons, ``<n| H_eff |n>``.
 
@@ -1532,13 +1651,12 @@ class EffectiveFrame:
         >>> frame.solve(max_order=2).project_bosons(0)  # the vacuum
         >>> frame.project_bosons({a: 1, b: 0}, order=2)
         """
-        if not hasattr(self, "_EffectiveFrame__Hs_final"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        solved_order = self.__check_solved()
         return_form = self.__return_form if return_form is None else return_form
         if return_form not in ("operator", "matrix"):
             raise ValueError("Invalid return form. Please choose either: operator or matrix.")
-        if order is not None and order not in range(self.__solved[1] + 1):
-            raise ValueError(f"The Hamiltonian was solved up to order {self.__solved[1]}, not for order {order}.")
+        if order is not None and order not in range(solved_order + 1):
+            raise ValueError(f"The Hamiltonian was solved up to order {solved_order}, not for order {order}.")
 
         modes = {mode_of(N): N for N in self.__structure}
         numbers = (
@@ -1573,7 +1691,39 @@ class EffectiveFrame:
                 result += self.__prepare_result(Expression(np_array([MulGroup(fn, inf, delta, Ns)])), return_form)
         return result
 
-    def rotate(self, expr, max_order=None, return_form=None, extract_ns=False):
+    @overload
+    def rotate(
+        self, expr: Expr | Matrix, max_order: int | None = None, return_form: None = None, extract_ns: bool = False
+    ) -> Expr | Matrix: ...
+    @overload
+    def rotate(
+        self,
+        expr: Expr | Matrix,
+        max_order: int | None = None,
+        *,
+        return_form: Literal["operator"],
+        extract_ns: bool = False,
+    ) -> Expr: ...
+    @overload
+    def rotate(
+        self,
+        expr: Expr | Matrix,
+        max_order: int | None = None,
+        *,
+        return_form: Literal["matrix"],
+        extract_ns: bool = False,
+    ) -> Matrix | Any: ...
+    @overload
+    def rotate(
+        self, expr: Expr | Matrix, max_order: int | None = None, return_form: ReturnForm = ..., extract_ns: bool = False
+    ) -> Any: ...
+    def rotate(
+        self,
+        expr: Expr | Matrix,
+        max_order: int | None = None,
+        return_form: ReturnForm | None = None,
+        extract_ns: bool = False,
+    ) -> Any:
         """
         Transforms an operator into the effective frame: U expr U^dagger, up to `max_order`.
 
@@ -1608,10 +1758,11 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
+        solved_order = self.__check_solved()
         if max_order is None:
-            max_order = self.__max_order
+            max_order = solved_order
 
-        return_form = self.__return_form if return_form is None else return_form
+        form: str = self.__return_form if return_form is None else return_form
 
         Os = get_perturbative_expression(expr, self.__structure, self.subspaces)
 
@@ -1626,14 +1777,14 @@ class EffectiveFrame:
 
             for i, j in list(T(order, 2)):
                 H_rotated_order.append(
-                    (self.__Up.get(i, Expression()) * Os.get(0, Expression()) * self.__Upc.get(j, Expression()))
+                    self.__Up.get(i, Expression()) * Os.get(0, Expression()) * self.__Upc.get(j, Expression())
                 )
-                H_rotated_order.append((self.__Up.get(i, Expression()) * Os.get(j, Expression())))
-                H_rotated_order.append((Os.get(i, Expression()) * self.__Upc[j]))
+                H_rotated_order.append(self.__Up.get(i, Expression()) * Os.get(j, Expression()))
+                H_rotated_order.append(Os.get(i, Expression()) * self.__Upc[j])
 
             for i, j, k in list(T(order, 3)):
                 H_rotated_order.append(
-                    (self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression()))
+                    self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression())
                 )
 
             if self.__do_time_dependent:
@@ -1641,17 +1792,18 @@ class EffectiveFrame:
 
             if extract_ns:
                 H_rotated[order] = apply_substitutions(
-                    apply_commutation_relations(np_sum(H_rotated_order), self.commutation_relations), self.__ns
+                    apply_commutation_relations(sum(H_rotated_order, Expression()), self.commutation_relations),
+                    self.__ns,
                 ).simplify()
             else:
                 H_rotated[order] = apply_commutation_relations(
-                    np_sum(H_rotated_order), self.commutation_relations
+                    sum(H_rotated_order, Expression()), self.commutation_relations
                 ).simplify()
 
         result = np_sum(list(H_rotated.values())).simplify()
 
-        if "dict" in return_form:
-            extra = return_form.split("_")[1] if "_" in return_form else self.__return_form
-            return_form = "dict" + f"_{extra}"
+        if "dict" in form:
+            extra = form.split("_")[1] if "_" in form else self.__return_form
+            form = f"dict_{extra}"
 
-        return self.__prepare_result(result, return_form, disable=not self.verbose)
+        return self.__prepare_result(result, form, disable=not self.verbose)

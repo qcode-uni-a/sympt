@@ -1,6 +1,8 @@
 """Renamed names: the new spelling works without a warning, the old one still works and warns (FutureWarning)."""
 
 import warnings
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -17,13 +19,13 @@ from sympt import (
 from sympt.utils import T
 
 
-def no_warning(func, *args, **kwargs):
+def no_warning[T](func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         return func(*args, **kwargs)
 
 
-def renamed(func, *args, **kwargs):
+def renamed[T](func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     # the warning names the new spelling and points at the caller (this file), not at SymPT
     with pytest.warns(FutureWarning, match="is renamed to") as record:
         result = func(*args, **kwargs)
@@ -31,7 +33,7 @@ def renamed(func, *args, **kwargs):
     return result
 
 
-def test_apply_substitutions():
+def test_apply_substitutions() -> None:
     a = BosonOp("a")
     ad = Dagger(a)
     w = RDSymbol("w", order=0, positive=True)
@@ -43,14 +45,14 @@ def test_apply_substitutions():
     assert "Dagger(a)**2" not in str(new)
 
 
-def test_T_length():
+def test_T_length() -> None:
     assert no_warning(T, 3, 2) == no_warning(T, 3, length=2) == [(1, 2), (2, 1)]
     assert renamed(T, 3, lenght=2) == [(1, 2), (2, 1)]
     with pytest.raises(TypeError, match="length"):
         T(3)
 
 
-def test_basis_lin_alg_norm():
+def test_basis_lin_alg_norm() -> None:
     spin = RDBasis("sigma_compat", dim=2)
     composite = RDCompositeBasis([spin, RDBasis("tau_compat", dim=2)])
     for basis in (spin, composite):

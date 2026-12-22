@@ -1,12 +1,15 @@
 """Conveniences of the interface: projecting onto boson numbers, chaining, readable objects, and helpful errors."""
 
+from collections.abc import Mapping, Sequence
+from typing import Any
+
 import numpy as np
 import pytest
 import sympy as sp
 
 import sympt
 from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDCompositeBasis, RDSymbol
-from sympt.solver import at_occupation
+from sympt.solver import Method, at_occupation
 
 omega = RDSymbol("omega", order=0, positive=True)
 Omega = RDSymbol("Omega", order=0, positive=True)
@@ -19,11 +22,13 @@ ad, bd = Dagger(a), Dagger(b)
 H_rabi, V_rabi = omega * ad * a + Omega / 2 * sz, g * (ad + a) * sx
 
 
-def rabi(**kwargs):
+def rabi(**kwargs: Any) -> EffectiveFrame:
     return EffectiveFrame(H_rabi, V_rabi, subspaces=[spin], verbose=False, **kwargs)
 
 
-def as_numbers(H, modes, values, size=12):
+def as_numbers(
+    H: sp.MatrixBase, modes: Sequence[BosonOp], values: Mapping[Any, float], size: int = 12
+) -> list[list[np.ndarray]]:
     """H (matrix form) as a numerical array: finite part x one truncated space for each mode."""
     lower = np.diag(np.sqrt(np.arange(1, size)), 1)
     ops = {}
@@ -35,9 +40,9 @@ def as_numbers(H, modes, values, size=12):
         ops[mode], ops[Dagger(mode)] = full, full.T
     dim = size ** len(modes)
 
-    def evaluate(e):
+    def evaluate(e: Any) -> np.ndarray:
         if e.is_Add:
-            return sum(evaluate(x) for x in e.args)
+            return sum((evaluate(x) for x in e.args), np.zeros((dim, dim)))
         if e.is_Mul:
             result = np.eye(dim)
             for x in e.args:
@@ -53,7 +58,7 @@ def as_numbers(H, modes, values, size=12):
 
 
 @pytest.mark.parametrize("method", ["SW", "FD"])
-def test_project_bosons_matches_explicit_matrices(method):
+def test_project_bosons_matches_explicit_matrices(method: Method) -> None:
     frame = rabi().solve(max_order=4, method=method)
     values = {omega: 1.0, Omega: 1.7, g: 0.05}
     full = as_numbers(frame.get_H("matrix"), [a], values)
@@ -64,7 +69,7 @@ def test_project_bosons_matches_explicit_matrices(method):
                 assert abs(float(projected[i, j].subs(values)) - full[i][j][n, n]) < 1e-12
 
 
-def test_project_bosons_two_modes():
+def test_project_bosons_two_modes() -> None:
     H = omega * ad * a + nu * bd * b + Omega / 2 * sz
     frame = EffectiveFrame(H, g * (ad + a + bd + b) * sx, subspaces=[spin], verbose=False).solve(max_order=2)
     values = {omega: 1.0, nu: 2.3, Omega: 1.7, g: 0.05}
@@ -75,7 +80,7 @@ def test_project_bosons_two_modes():
         assert abs(float(projected[i, i].subs(values)) - full[i][i][2 * size, 2 * size]) < 1e-12
 
 
-def test_project_bosons_symbolic_number_and_orders():
+def test_project_bosons_symbolic_number_and_orders() -> None:
     frame = rabi().solve(max_order=2)
     n = sp.Symbol("n", integer=True, nonnegative=True)
     # the dispersive Hamiltonian with a^dagger a -> n
@@ -86,7 +91,7 @@ def test_project_bosons_symbolic_number_and_orders():
     assert sp.expand(frame.project_bosons(1) - sum(frame.project_bosons(1, order=k) for k in range(3))) == 0
 
 
-def test_project_bosons_without_finite_subspace():
+def test_project_bosons_without_finite_subspace() -> None:
     alpha = RDSymbol("alpha", order=1, positive=True)
     frame = EffectiveFrame(omega * ad * a + alpha * (ad + a) ** 4, verbose=False).solve(max_order=1, method="FD")
     # first order: <n|(a + a^dagger)^4|n> = 6 n^2 + 6 n + 3
@@ -94,33 +99,34 @@ def test_project_bosons_without_finite_subspace():
         assert sp.expand(frame.project_bosons(n) - (omega * n + alpha * (6 * n**2 + 6 * n + 3))) == 0
 
 
-def test_project_bosons_without_bosons():
+def test_project_bosons_without_bosons() -> None:
     frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[spin], verbose=False).solve(max_order=2)
     assert sp.expand(frame.project_bosons() - frame.get_H()) == 0
 
 
-def test_project_bosons_errors():
+def test_project_bosons_errors() -> None:
     frame = rabi()
     with pytest.raises(AttributeError, match="run the `solve` method first"):
         frame.project_bosons()
     frame.solve(max_order=2)
-    for arguments, message in (
+    wrong: list[tuple[dict[str, Any], str]] = [
         ({"n": -1}, "non-negative integer"),
         ({"n": 0.5}, "non-negative integer"),
         ({"n": {b: 1}}, "for each mode"),
         ({"order": 3}, "up to order 2"),
         ({"return_form": "dict"}, "operator or matrix"),
-    ):
+    ]
+    for arguments, message in wrong:
         with pytest.raises(ValueError, match=message):
             frame.project_bosons(**arguments)
 
 
-def test_solve_returns_the_frame():
+def test_solve_returns_the_frame() -> None:
     frame = rabi()
     assert frame.solve(max_order=2) is frame
 
 
-def test_readable_objects():
+def test_readable_objects() -> None:
     assert repr(spin) == "RDBasis('sigma', dim=2)"
     assert repr(RDCompositeBasis([spin])) == "RDCompositeBasis([RDBasis('sigma', dim=2)])"
     frame = rabi()
@@ -129,15 +135,15 @@ def test_readable_objects():
     assert repr(frame) == "<EffectiveFrame: subspaces sigma (dim 2); bosons a; solved with FD to order 2>"
 
 
-def test_a_single_subspace_needs_no_list():
+def test_a_single_subspace_needs_no_list() -> None:
     H = rabi().solve().get_H()
     for subspaces in (spin, (spin,)):
         assert EffectiveFrame(H_rabi, V_rabi, subspaces=subspaces, verbose=False).solve().get_H() == H
     with pytest.raises(ValueError, match="must be an RDBasis"):
-        EffectiveFrame(H_rabi, V_rabi, subspaces=[2], verbose=False)
+        EffectiveFrame(H_rabi, V_rabi, subspaces=[2], verbose=False)  # ty: ignore[invalid-argument-type]
 
 
-def test_mask_finds_its_subspace():
+def test_mask_finds_its_subspace() -> None:
     masks = [Block(fin=sx, inf=a), Block(fin=sx, inf=a, subspaces=spin), Block(fin=sx, inf=a, subspaces=[spin])]
     results = [rabi().solve(max_order=2, method="ACE", mask=mask).get_H() for mask in masks]
     assert results[0] == results[1] == results[2]
@@ -150,7 +156,7 @@ def test_mask_finds_its_subspace():
         frame.solve(max_order=2, method="ACE", mask=Block(fin=sx, inf=a))
 
 
-def test_coupling_without_order_is_explained():
+def test_coupling_without_order_is_explained() -> None:
     k = sp.Symbol("k", positive=True)
     V = k * (ad + a) * sx
     with pytest.raises(ValueError, match=r"RDSymbol\('k', order=1\).*order 0 in these terms: k\."):
@@ -161,14 +167,14 @@ def test_coupling_without_order_is_explained():
         EffectiveFrame(H_rabi, (ad + a) * sx, subspaces=[spin], verbose=False).solve()
 
 
-def test_star_import_leaves_out_T_and_P():
+def test_star_import_leaves_out_T_and_P() -> None:
     names = {}
     exec("from sympt import *", names)
     assert "T" not in names and "P" not in names and "EffectiveFrame" in names
     assert sympt.T(3, 2) == [(1, 2), (2, 1)] and sympt.P(1) == [(1,)]
 
 
-def test_at_occupation_is_subs():
+def test_at_occupation_is_subs() -> None:
     n = sp.Symbol("n", integer=True, nonnegative=True)
     Na, Nb = ad * a, bd * b
     fn = sp.Matrix([[1 / (omega + nu * (Na - 1)) + 3 * Na**2 * Nb, (Na * Na * Nb + g).expand()]])
