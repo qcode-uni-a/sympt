@@ -1,233 +1,51 @@
-# SymPT: Symbolic Perturbation Theory Toolbox
+# SymPT: Symbolic Perturbation Theory
 
-Welcome to **SymPT**, a Python package designed for performing symbolic perturbative transformations on quantum systems. SymPT leverages the **Schrieffer-Wolff Transformation (SWT)** and other related techniques to compute effective Hamiltonians in a systematic and efficient manner. The library offers a suite of tools for block-diagonalization, full-diagonalization, and custom transformations, supporting both time-independent and time-dependent systems.
+**SymPT** is a Python package that derives effective Hamiltonians of quantum systems as formulas. It uses the Schrieffer–Wolff transformation and related methods, for spins and other finite systems, bosonic modes, and periodic drives.
 
-This document provides comprehensive guidance on using SymPT, detailing its key features, algorithms, and implementation. Detailed documentation can be found [here](https://qcode-uni-a.github.io/sympt/).
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Key Features](#key-features)
-3. [Installation](#installation)
-4. [Usage](#usage)
-   - [Basic Workflow](#basic-workflow)
-   - [Examples](#examples)
-5. [Core Classes](#core-classes)
-   - [RDSymbol](#rdsymbol)
-   - [RDBasis](#rdbasis)
-   - [EffectiveFrame](#effectiveframe)
-   - [Block](#block)
-6. [Algorithms](#algorithms)
-   - [Schrieffer-Wolff Transformation (SWT)](#schrieffer-wolff-transformation-swt)
-   - [Full-Diagonalization (FD)](#full-diagonalization-fd)
-   - [Arbitrary Coupling Elimination (ACE)](#arbitrary-coupling-elimination-ace)
-7. [Advanced Tools](#advanced-tools)
-8. [Contributing](#contributing)
-9. [License](#license)
-
----
-
-## Overview
-
-SymPT is a symbolic perturbative transformation tool built to help researchers and engineers study quantum systems experiencing perturbative interactions. It computes effective Hamiltonians and performs other transformations using techniques based on SWT, FD, and ACE. The package also supports multi-block diagonalizations, with special emphasis on least-action methods.
-
----
-
-## Key Features
-
-- **Multiple Transformation Methods**: Includes routines for SWT, FD, ACE.
-- **Symbolic Computation**: Powered by `sympy`, enabling exact symbolic results for quantum systems.
-- **Customizable Input**: Define Hamiltonians and operators with ease using symbolic expressions.
-- **Flexible Output**: Obtain results in operator, matrix, or dictionary forms.
-- **From Formulas to Numbers**: Energies, ZZ interactions, dispersive shifts and anharmonicities, and fast numerical functions for sweeps, fits and simulations ([guide](https://qcode-uni-a.github.io/sympt/guide/numbers.html)).
-- **Efficient Algorithms**: Leverages caching and optimized partitioning for nested commutator calculations.
-
----
+**[Documentation](https://qcode-uni-a.github.io/sympt/)** · [Getting started](https://qcode-uni-a.github.io/sympt/guide/getting_started.html) · [Examples](https://qcode-uni-a.github.io/sympt/examples.html) · [Reference](https://qcode-uni-a.github.io/sympt/reference.html) · [Paper](https://arxiv.org/abs/2412.10240)
 
 ## Installation
 
-### From PyPI
-Make sure to install SymPT in a new Python environment. To do so, you can use the Anaconda distribution platform:
 ```bash
-conda create -n sympt python
-```
-
-SymPT is available on PyPI for easy installation:
-
-```bash
-conda activate sympt
 pip install sympt
 ```
 
-### From Source
-To install SymPT from the source code, clone the repository and install dependencies:
+SymPT needs Python 3.12 or newer.
 
-```bash
-git clone https://github.com/qcode-uni-a/sympt.git
-cd sympt
-conda activate sympt
-pip install .
-```
+## Example
 
-SymPT depends on Python 3.12+ and the following libraries:
-- `sympy`: For symbolic computations.
-- `numpy`: For matrix operations.
-- `tqdm`, `colorama`, `ipython`: For progress bars, colored messages and display.
-- (Optional) `matplotlib`: For visualizing results.
-
----
-
-## Usage
-
-### Basic Workflow
-
-1. **Define Symbols and Basis**: Use `RDSymbol` and `RDBasis` to construct system components.
-2. **Set Up EffectiveFrame**: Initialize the transformation frame with the Hamiltonian.
-3. **Solve the Transformation**: Specify the perturbation order and method (`"SW"`, `"FD"`, or `"ACE"`).
-4. **Extract Results**: Retrieve the effective Hamiltonian with `get_H`, and transform other operators into the new frame with `rotate`.
-
----
-
-### Examples
-Here we include two example cases of how to use SymPT. Find more in the `examples` folder of this project.
-#### Example 1: Schrieffer-Wolff Transformation (SWT)
+Two transmons with a coupling `g`. How does the excitation of one shift the frequency of the other?
 
 ```python
-from sympt import RDSymbol, RDBasis, EffectiveFrame
+from sympt import BosonOp, Dagger, EffectiveFrame, RDSymbol
 
-# Define symbols
-omega = RDSymbol("omega", real=True, positive=True)
-g = RDSymbol("g", order=1, real=True)
+omega_1 = RDSymbol("omega_1", order=0, positive=True)
+omega_2 = RDSymbol("omega_2", order=0, positive=True)
+alpha = RDSymbol("alpha", order=0, positive=True)
+g = RDSymbol("g", order=1, real=True)  # the small parameter
+a, b = BosonOp("a"), BosonOp("b")
 
-# Define basis and Hamiltonian
-spin = RDBasis(name="sigma", dim=2)
-s0, sx, sy, sz = spin.basis
 
-H = omega * sz
-V = g * sx
+def transmon(omega, a):
+    return omega * Dagger(a) * a - alpha / 2 * Dagger(a) ** 2 * a**2
 
-# Set up EffectiveFrame
-eff_frame = EffectiveFrame(H, V, subspaces=[spin])
-eff_frame.solve(max_order=2, method="SW")
-H_eff = eff_frame.get_H(return_form="operator")
-display(H_eff)
+
+H = transmon(omega_1, a) + transmon(omega_2, b)
+V = g * (Dagger(a) * b + Dagger(b) * a)
+
+frame = EffectiveFrame(H, V).solve(max_order=2, method="FD")
+frame.get_H()  # the effective Hamiltonian
+frame.interaction(a, b)  # the ZZ interaction
 ```
 
-#### Example 2: Arbitrary Coupling Elimination (ACE)
+The last line gives 4αg² / ((α − ω₁ + ω₂)(α + ω₁ − ω₂)).
 
-```python
-from sympy import Rational
-from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDSymbol
+## Features
 
-# Define symbols
-omega = RDSymbol("omega", order=0, real=True)
-omega_z = RDSymbol("omega_z", order=0, real=True)
-g = RDSymbol("g", order=1, real=True)
-
-# Define basis and operators
-spin = RDBasis(name="sigma", dim=2)
-s0, sx, sy, sz = spin.basis
-a = BosonOp("a")
-ad = Dagger(a)
-
-# Define Hamiltonian
-H = omega * ad * a + Rational(1, 2) * omega_z * sz + g * sx * (a + ad)
-mask = Block(fin=sx, inf=a, subspaces=[spin])  # this mask is equivalent to "SW" up to second order
-
-# Solve ACE transformation
-eff_frame = EffectiveFrame(H, subspaces=[spin])
-eff_frame.solve(max_order=2, method="ACE", mask=mask)
-H_eff = eff_frame.get_H(return_form="operator")
-display(H_eff)
-```
-
-#### Example 3: Driven System, and Operators in the Effective Frame
-
-```python
-from sympy import cos
-from sympt import EffectiveFrame, RDBasis, RDSymbol, hbar, t
-
-# Define symbols
-omega_z = RDSymbol("omega_z", order=0, positive=True)
-omega_d = RDSymbol("omega_d", order=0, positive=True)
-g = RDSymbol("g", order=1, real=True)
-
-# A spin with an oscillating drive
-spin = RDBasis(name="sigma", dim=2)
-s0, sx, sy, sz = spin.basis
-eff_frame = EffectiveFrame(hbar * omega_z / 2 * sz, hbar * g * cos(omega_d * t) * sx, subspaces=[spin])
-eff_frame.solve(max_order=2)
-
-H_eff = eff_frame.get_H()  # the effective Hamiltonian
-sx_eff = eff_frame.rotate(sx, max_order=1)  # what sigma_x looks like in the effective frame
-display(H_eff, sx_eff)
-```
-
-**Use `get_H` for the Hamiltonian and `rotate` for everything else.** With a drive, the effective frame itself moves, and this adds a term to the Hamiltonian that no other operator has:
-
-- effective Hamiltonian (`get_H`): H_eff = U H U† + iħ (∂U/∂t) U†
-- any other operator (`rotate`): O_eff = U O U†
-
-So `rotate(H)` is not the effective Hamiltonian of a driven system. Without a drive, the two are the same.
-
----
-
-## Core Classes
-
-### RDSymbol
-
-- Represents scalar, commutative quantities with perturbative orders.
-- Example: `omega = RDSymbol('omega', order=0, real=True)`
-
-### RDBasis
-
-- Encodes finite-dimensional subspaces and generates basis operators (e.g., Pauli or Gell-Mann matrices).
-- Example: `spin = RDBasis(name='sigma', dim=2)`
-
-### EffectiveFrame
-
-- Central class for setting up and solving perturbative transformations.
-- Methods:
-  - `.solve()`: Perform the transformation. Returns the frame: `frame.solve(max_order=2).get_H()`.
-  - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
-  - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
-  - `.energy({a: 1, spin: 0})`, `.interaction(a, b)`: The energy of a state, and how two excitations shift each other: ZZ, cross-Kerr or the dispersive shift 2χ. `.interaction(a, a)` is the anharmonicity.
-  - `.project_bosons(n)`: The effective Hamiltonian with `n` bosons, ⟨n|H_eff|n⟩ (`0`, a symbol, or `{a: 1, b: 0}` for several modes).
-  - `.lambdify([omega, g])`: A fast numerical function for the matrix of the effective Hamiltonian, with numpy or JAX, for parameter sweeps, fits and simulations.
-  - `.rotate(O)`: What an operator looks like in the effective frame, U O U†. For the effective Hamiltonian use `.get_H()`: if the Hamiltonian is driven, it has an additional term (see Example 3).
-
-### Block
-
-- Used in ACE transformations to specify couplings to eliminate.
-- Example: `mask = Block(fin=sx, inf=a)`. With several finite subspaces, pass them in the Hamiltonian's order: `subspaces=[spin, charge]`.
-
----
-
-## Algorithms
-
-### Schrieffer-Wolff Transformation (SWT)
-
-Systematically block-diagonalizes the Hamiltonian, focusing on separating diagonal and off-diagonal terms.
-
-### Full-Diagonalization (FD)
-
-Fully diagonalizes the Hamiltonian, eliminating all off-diagonal elements.
-
-### Arbitrary Coupling Elimination (ACE)
-
-Targets specific off-diagonal couplings for elimination, allowing flexible transformations.
-
----
-
-## Advanced Tools
-
-- **`display_dict`**: Enhanced dictionary printing for Hamiltonians.
-- **`group_by_operators`**: Groups terms by their operator components.
-- **`get_block_mask`**: Simplifies block-off-diagonal mask creation.
-
----
+- **Methods:** Schrieffer–Wolff transformation, full diagonalization, and the elimination of any couplings you choose (ACE), to any order.
+- **Systems:** spins and other finite systems, bosonic modes without a cutoff, matrices, and [periodic drives](https://qcode-uni-a.github.io/sympt/guide/driven.html).
+- **Formulas:** effective Hamiltonians, operators in the effective frame, energies, ZZ interactions, dispersive shifts and anharmonicities.
+- **Numbers:** [fast functions](https://qcode-uni-a.github.io/sympt/guide/numbers.html) with numpy or JAX for sweeps, fits and simulations.
 
 ## Contributing
 
@@ -243,8 +61,9 @@ supported dependencies, and runs every example notebook):
 pip install -e . --group test        # or: uv pip install -e . --group test
 pytest
 pip install --group examples         # the example notebooks
-pip install --group docs             # the documentation: sphinx-build docs docs/_build
 pytest --nbmake examples
+pip install --group docs             # the documentation
+sphinx-build docs docs/_build
 ```
 
 `tests/test_published_results.py` compares SymPT with published formulas and exactly solvable models. It is also the
@@ -260,7 +79,11 @@ pre-commit install
 pre-commit run --all-files           # what CI checks
 ```
 
----
+## Citation
+
+If you use SymPT in your research, please cite:
+
+> G. F. Diotallevi, L. Reascos, and M. Benito, "SymPT: a comprehensive tool for automating effective Hamiltonian derivations", [arXiv:2412.10240](https://arxiv.org/abs/2412.10240) (2024).
 
 ## License
 
