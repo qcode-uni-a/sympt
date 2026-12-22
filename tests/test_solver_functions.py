@@ -15,6 +15,7 @@ from sympt import (
     Expression,
     MulGroup,
     RDBasis,
+    RDOperator,
     RDSymbol,
     commutator,
     get_perturbative_expression,
@@ -302,6 +303,56 @@ def test_mask_is_ignored_for_full_diagonalization(caplog: pytest.LogCaptureFixtu
         masked = frame.solve(max_order=2, method="FD", mask=Block(fin=sx, inf=a)).get_H()
     assert "mask is not used" in caplog.text
     assert masked == EffectiveFrame(two_levels + g * sx, subspaces=spin, verbose=False).solve(2, "FD").get_H()
+
+
+type Driven = tuple[EffectiveFrame, sp.Expr, RDSymbol]
+
+
+@pytest.fixture(params=[0, 1], ids=["frequency of order 0", "frequency of order 1"])
+def driven(request: pytest.FixtureRequest) -> Driven:
+    """A driven spin, solved to second order, its Hamiltonian, and the frequency of the drive."""
+    nu = RDSymbol("nu", order=request.param, positive=True)
+    H, V = hbar * W / 2 * sz, hbar * g * sp.cos(nu * t) * sx
+    return EffectiveFrame(H, V, subspaces=spin, verbose=False).solve(max_order=2), H + V, nu
+
+
+def up_to_second_order(matrix: sp.MatrixBase, nu: RDSymbol) -> sp.MatrixBase:
+    """Drops higher orders of the drive, and of its frequency if that is of first order (but not in its phase nu t)."""
+    scale = sp.Symbol("scale", positive=True)
+    scaled = {g: scale * g} | ({nu: scale * nu, nu0: scale * nu0, t: t / scale} if nu.order == 1 else {})
+    matrix = matrix.applyfunc(lambda e: sp.expand(e.rewrite(sp.exp).subs(scaled, simultaneous=True)))
+    return matrix.applyfunc(lambda e: sp.series(e, scale, 0, 3).removeO().subs(scale, 1))
+
+
+def dagger(matrix: sp.Matrix) -> sp.Matrix:
+    return matrix.applyfunc(sp.conjugate).T
+
+
+def test_rotate_leaves_a_constant_alone(driven: Driven) -> None:
+    # issue #27: U c U^dagger = c, but rotate added a term from the time dependence of U to every operator
+    frame, _, _ = driven
+    assert sp.simplify(frame.rotate(W * s0, return_form="matrix") - W * sp.eye(2)) == sp.zeros(2)
+
+
+@pytest.mark.parametrize("operator", [sx, sy, sz, sx * sp.sin(nu0 * t)], ids=str)
+def test_rotate_is_a_change_of_basis(driven: Driven, operator: sp.Expr) -> None:
+    # U O U^dagger
+    frame, _, nu = driven
+    U = sp.Matrix(frame.get_U("matrix"))
+    (pauli,) = operator.atoms(RDOperator)
+    expected = U * operator.subs(pauli, 1) * pauli.matrix * dagger(U)
+    rotated = frame.rotate(operator, return_form="matrix")
+    assert up_to_second_order(rotated - expected, nu).applyfunc(sp.simplify) == sp.zeros(2)
+
+
+def test_the_hamiltonian_has_an_additional_term(driven: Driven) -> None:
+    # H_eff = U H U^dagger + i hbar dU/dt U^dagger: get_H has the last term, rotate(H) doesn't
+    frame, H, nu = driven
+    U = sp.Matrix(frame.get_U("matrix"))
+    additional = frame.get_H("matrix") - frame.rotate(H, return_form="matrix")
+    assert sp.simplify(additional) != sp.zeros(2)
+    difference = up_to_second_order(additional - sp.I * hbar * U.diff(t) * dagger(U), nu)
+    assert difference.applyfunc(sp.simplify) == sp.zeros(2)
 
 
 @pytest.mark.parametrize("drives", [1, 2])

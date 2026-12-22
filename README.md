@@ -85,7 +85,7 @@ SymPT depends on Python 3.12+ and the following libraries:
 1. **Define Symbols and Basis**: Use `RDSymbol` and `RDBasis` to construct system components.
 2. **Set Up EffectiveFrame**: Initialize the transformation frame with the Hamiltonian.
 3. **Solve the Transformation**: Specify the perturbation order and method (`"SW"`, `"FD"`, or `"ACE"`).
-4. **Extract Results**: Retrieve the effective Hamiltonian or rotate operators into the new frame.
+4. **Extract Results**: Retrieve the effective Hamiltonian with `get_H`, and transform other operators into the new frame with `rotate`.
 
 ---
 
@@ -142,6 +142,35 @@ H_eff = eff_frame.get_H(return_form="operator")
 display(H_eff)
 ```
 
+#### Example 3: Driven System, and Operators in the Effective Frame
+
+```python
+from sympy import cos
+from sympt import EffectiveFrame, RDBasis, RDSymbol, hbar, t
+
+# Define symbols
+omega_z = RDSymbol("omega_z", order=0, positive=True)
+omega_d = RDSymbol("omega_d", order=0, positive=True)
+g = RDSymbol("g", order=1, real=True)
+
+# A spin with an oscillating drive
+spin = RDBasis(name="sigma", dim=2)
+s0, sx, sy, sz = spin.basis
+eff_frame = EffectiveFrame(hbar * omega_z / 2 * sz, hbar * g * cos(omega_d * t) * sx, subspaces=[spin])
+eff_frame.solve(max_order=2)
+
+H_eff = eff_frame.get_H()  # the effective Hamiltonian
+sx_eff = eff_frame.rotate(sx, max_order=1)  # what sigma_x looks like in the effective frame
+display(H_eff, sx_eff)
+```
+
+**Use `get_H` for the Hamiltonian and `rotate` for everything else.** With a drive, the effective frame itself moves, and this adds a term to the Hamiltonian that no other operator has:
+
+- effective Hamiltonian (`get_H`): H_eff = U H U† + iħ (∂U/∂t) U†
+- any other operator (`rotate`): O_eff = U O U†
+
+So `rotate(H)` is not the effective Hamiltonian of a driven system. Without a drive, the two are the same.
+
 ---
 
 ## Core Classes
@@ -164,7 +193,7 @@ display(H_eff)
   - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
   - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
   - `.project_bosons(n)`: The effective Hamiltonian with `n` bosons, ⟨n|H_eff|n⟩ (`0`, a symbol, or `{a: 1, b: 0}` for several modes).
-  - `.rotate()`: Rotate operators into the new frame.
+  - `.rotate(O)`: What an operator looks like in the effective frame, U O U†. For the effective Hamiltonian use `.get_H()`: if the Hamiltonian is driven, it has an additional term (see Example 3).
 
 ### Block
 

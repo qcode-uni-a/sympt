@@ -13,7 +13,8 @@ Description:
 This module solves perturbative transformations of quantum systems: the Schrieffer-Wolff transformation (SW),
 full diagonalization (FD) and arbitrary coupling elimination (ACE). The transformation is written as
 U = 1 + sum_n (W_n + Eta_n), with W_n Hermitian and Eta_n anti-Hermitian, and the effective Hamiltonian is
-U H U^dagger, computed order by order.
+U H U^dagger, computed order by order. If H is driven (depends on the time), so is U, and the effective Hamiltonian is
+U H U^dagger + I*hbar * dU/dt * U^dagger.
 
 Classes:
 --------
@@ -283,6 +284,28 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
         Eta = Eta + MulGroup(Eta_mat, mul_group.inf, mul_group.delta, mul_group.Ns)
 
     return Eta
+
+
+def drives_as_exponentials(expr: Any) -> Any:
+    """
+    Writes the sines and cosines of the time t as exponentials, the form the solver works with.
+
+    Parameters
+    ----------
+    expr : Expr or Matrix
+        The expression.
+
+    Returns
+    -------
+    Expr or Matrix
+        The expression; functions that don't depend on t stay as they are.
+    """
+    exponentials = {}
+    for function in expr.atoms(sin, cos):
+        if function.has(t):
+            plus, minus = exp(I * function.args[0]), exp(-I * function.args[0])
+            exponentials[function] = (plus - minus) / (2 * I) if isinstance(function, sin) else (plus + minus) / 2
+    return expr.subs(exponentials)
 
 
 def mode_of(number_operator: Expr) -> BosonOp:
@@ -657,7 +680,8 @@ class EffectiveFrame:
     diagonalization (FD) or arbitrary coupling elimination (ACE).
 
     The transformation U is computed order by order, with the perturbative orders given by the `order` of the
-    RDSymbols in the Hamiltonian; the effective Hamiltonian is U H U^dagger.
+    RDSymbols in the Hamiltonian; the effective Hamiltonian is U H U^dagger, plus I*hbar * dU/dt * U^dagger if H is driven
+    (depends on the time).
 
     Attributes
     ----------
@@ -696,7 +720,8 @@ class EffectiveFrame:
         Returns the generator S of U = exp(-S).
 
     rotate(expr, max_order=None, return_form=None, extract_ns=False):
-        Transforms an operator into the effective frame, U expr U^dagger.
+        Transforms an operator into the effective frame, U expr U^dagger. For the effective Hamiltonian use `get_H`: if
+        H is driven, it has an additional term.
     """
 
     H: Any
@@ -748,16 +773,8 @@ class EffectiveFrame:
         if isinstance(V, ImmutableDenseMatrix):
             V = sp_Matrix(V)
 
-        # (H and V one by one: they may not fit together, which `formatter` explains)
-        functions = H.atoms(sin, cos) | (V.atoms(sin, cos) if V is not None else set())
-        exponentials = {}
-        for function in functions:
-            if function.has(t):
-                plus, minus = exp(I * function.args[0]), exp(-I * function.args[0])
-                exponentials[function] = (plus - minus) / (2 * I) if isinstance(function, sin) else (plus + minus) / 2
-
-        self.H_input = H.subs(exponentials)
-        self.V_input = V.subs(exponentials) if V is not None else V
+        self.H_input = drives_as_exponentials(H)
+        self.V_input = drives_as_exponentials(V) if V is not None else None
 
         self.symbol_values = symbol_values
 
@@ -1054,7 +1071,7 @@ class EffectiveFrame:
         H0_expr, self.__ns = extract_ns(H0_expr, self.__structure)
         H0_expr = H0_expr.simplify()
 
-        # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P, Q and the result
+        # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P and the result
         self.__Up: dict[int, Any] = {0: Expression()}
         self.__Upc: dict[int, Any] = {0: Expression()}
         self.__Ws: dict[int, Sequence[Expression]] = {0: (Expression(), Expression()), 1: (Expression(), Expression())}
@@ -1065,7 +1082,6 @@ class EffectiveFrame:
         self.__Etas = {0: Expression()}
         self.__dtEtas = {0: Expression()}
         self.__Ps: dict[int, Sequence[Expression]] = {0: (Expression(), Expression())}
-        self.__Qs: dict[int, Any] = {0: Expression()}
         self.__Hs_final = {0: H0_expr}
 
         def B_P(order: int) -> Sequence[Expression]:
@@ -1167,7 +1183,6 @@ class EffectiveFrame:
                 Q_order_to_keep = (Q_order_to_keep - Q_order_to_keep.dagger()) * I * hbar * sp_Rational(1, 2)
                 Q_order_to_remove = (Q_order_to_remove - Q_order_to_remove.dagger()) * I * hbar * sp_Rational(1, 2)
 
-                self.__Qs[order] = (Q_order_to_remove, Q_order_to_keep)
                 self.__Ps[order] = (self.__Ps[order][0] + Q_order_to_remove, self.__Ps[order][1] + Q_order_to_keep)
 
             self.__Ps[order] = [
@@ -1448,6 +1463,7 @@ class EffectiveFrame:
         """
         Returns the effective Hamiltonian, summed over all orders up to the order solved for.
 
+        For a driven Hamiltonian this is not `rotate(H)`, which lacks the term that comes from the time dependence of U.
         The result is also stored in `H`, and the term of each order in `H_corrections` ({order: term}).
 
         Parameters
@@ -1501,8 +1517,9 @@ class EffectiveFrame:
         """
         Returns the unitary transformation U to the effective frame, up to the order solved for.
 
-        U = 1 + sum_n (W_n + Eta_n), and the effective Hamiltonian is U H U^dagger. The result is also stored in
-        `U`, and the term of each order in `U_corrections` ({order: term}, with the identity at order 0).
+        U = 1 + sum_n (W_n + Eta_n), and the effective Hamiltonian is U H U^dagger, plus I*hbar * dU/dt * U^dagger if
+        H is driven (depends on the time). The result is also stored in `U`, and the term of each order in
+        `U_corrections` ({order: term}, with the identity at order 0).
 
         Parameters
         ----------
@@ -1555,8 +1572,8 @@ class EffectiveFrame:
         """
         Returns the anti-Hermitian generator S of the transformation, up to the order solved for.
 
-        S is defined by U = exp(-S), so the effective Hamiltonian is exp(-S) H exp(S); it is computed from the
-        Eta of each order. The result is also stored in `S`, and the term of each order in `S_corrections`.
+        S is defined by U = exp(-S), so the effective Hamiltonian is exp(-S) H exp(S) (without a drive, see `get_U`); it
+        is computed from the Eta of each order. The result is also stored in `S`, and the term of each order in `S_corrections`.
 
         Parameters
         ----------
@@ -1742,10 +1759,16 @@ class EffectiveFrame:
         extract_ns: bool = False,
     ) -> Any:
         """
-        Transforms an operator into the effective frame: U expr U^dagger, up to `max_order`.
+        Transforms an operator into the effective frame: U expr U^dagger, up to `max_order`. The result is not stored.
 
-        In a time-dependent frame, I*hbar times the terms Q that `solve` adds for the time dependence of U is
-        added at every order. The result is not stored.
+        For observables, couplings and any other operator. The Hamiltonian is special if it is driven, that is, if it
+        depends on the time: U then depends on the time too, and the effective Hamiltonian has a term that no other
+        operator has::
+
+            H_eff = U H U^dagger + I*hbar * dU/dt * U^dagger
+
+        `get_H` includes it, `rotate` never does. For a driven Hamiltonian ``rotate(H)`` is therefore **not** the
+        effective Hamiltonian: use `get_H`. Without a drive the two are the same.
 
         Parameters
         ----------
@@ -1774,6 +1797,11 @@ class EffectiveFrame:
             If `max_order` is higher than the order solved for.
         ValueError
             If `return_form` is not one of the forms above.
+
+        Examples
+        --------
+        >>> frame.solve(max_order=2).rotate(sx)  # what sx looks like in the effective frame
+        >>> frame.get_H()  # the effective Hamiltonian: not frame.rotate(H) if H is driven
         """
         solved_order = self.__check_solved()
         if max_order is None:
@@ -1781,6 +1809,8 @@ class EffectiveFrame:
 
         form: str = self.__return_form if return_form is None else return_form
 
+        if self.__do_time_dependent:
+            expr = drives_as_exponentials(expr)  # like U, so that they can cancel
         Os = get_perturbative_expression(expr, self.__structure, self.subspaces)
 
         H_rotated = {0: Os.get(0, Expression())}
@@ -1803,9 +1833,6 @@ class EffectiveFrame:
                 H_rotated_order.append(
                     self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression())
                 )
-
-            if self.__do_time_dependent:
-                H_rotated_order.append(I * hbar * np_sum(self.__Qs[order]))
 
             if extract_ns:
                 H_rotated[order] = apply_substitutions(
