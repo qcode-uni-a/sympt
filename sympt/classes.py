@@ -38,6 +38,7 @@ See `dependencies` in pyproject.toml.
 """
 
 from itertools import product
+from types import SimpleNamespace
 from typing import Union
 
 from numpy import all as np_all
@@ -91,6 +92,36 @@ from sympt.compat import warn_renamed
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
 global_variables = ["hbar", "t"]
+
+
+def as_subspaces(subspaces):
+    """
+    Returns the subspaces as a list: a single one doesn't need to be put in a list.
+
+    Parameters
+    ----------
+    subspaces : RDBasis, list or tuple of RDBasis, or None
+        The finite subspaces (or their names, for a `Block` built from a matrix).
+
+    Returns
+    -------
+    list or None
+        The subspaces.
+
+    Raises
+    ------
+    ValueError
+        If one of them is neither an `RDBasis` nor a name.
+    """
+    if subspaces is None:
+        return None
+    subspaces = list(subspaces) if isinstance(subspaces, (list, tuple)) else [subspaces]
+    for subspace in subspaces:
+        if not isinstance(subspace, (RDBasis, str)):
+            raise ValueError(
+                f"subspaces must be an RDBasis or a list of them, such as [RDBasis('sigma', dim=2)], not {subspace!r}."
+            )
+    return subspaces
 
 
 class Blocks:
@@ -395,7 +426,7 @@ class Block:
         ----------
         fin : MutableDenseMatrix, ndarray, Expr or RDOperator, optional
             The finite part of the block: a matrix of 0 and 1 (or booleans) marking its elements, or an expression
-            of `RDOperator` objects whose non-zero matrix elements are the block (needs `subspaces`). Default is
+            of `RDOperator` objects whose non-zero matrix elements are the block. Default is
             None: a 1x1 block, for a block with only an infinite part.
 
         inf : Expr, optional
@@ -406,19 +437,20 @@ class Block:
             Maps number operators to the number of bosons the block creates, as in the `deltas` attribute
             (default is None: computed from `inf`). Ignored if `inf` is None.
 
-        subspaces : list of RDBasis, optional
-            The finite subspaces, in the order of the Hamiltonian's (default is None). Needed if `fin` is an
-            expression, to build its matrix; only their names are kept then.
+        subspaces : RDBasis or list of RDBasis, optional
+            The finite subspaces, in the order of the Hamiltonian's (default is None: the one the operators of `fin`
+            act on). Needed if the Hamiltonian has several. Only their names are kept.
 
         Raises
         ------
         ValueError
-            If `fin` and `inf` are both None; if `fin` has another type, is an expression without `subspaces`
-            or contains bosonic operators; if the matrix has elements other than 0 and 1; if `inf` is a sum or
+            If `fin` and `inf` are both None; if `fin` has another type, acts on several subspaces without
+            `subspaces` or contains bosonic operators; if the matrix has elements other than 0 and 1; if `inf` is a sum or
             has factors without bosonic operators; if the block has an element that is diagonal in both parts.
         """
         # stored as names, whether given as RDBasis objects or names: the solver compares them with its subspaces'
         # names (a matrix-built block used to keep the objects, so the comparison always failed)
+        subspaces = as_subspaces(subspaces)
         self.subspaces = None if subspaces is None else [getattr(subspace, "name", subspace) for subspace in subspaces]
 
         if fin is None and inf is None:
@@ -435,7 +467,15 @@ class Block:
 
         if isinstance(fin, Expr) or isinstance(fin, RDOperator):
             if subspaces is None:
-                raise ValueError("subspaces must be provided when fin is an Expr")
+                # the operators know their subspace and its dimension; only the order of several is ambiguous
+                dims = {op.subspace: op.matrix.shape[0] for op in fin.atoms(RDOperator)}
+                if len(dims) != 1:
+                    raise ValueError(
+                        "subspaces must be provided when fin does not act on exactly one subspace: pass the Hamiltonian's, "
+                        f"in the same order. fin acts on: {', '.join(sorted(dims)) or 'none'}."
+                    )
+                subspaces = [SimpleNamespace(name=name, dim=dim) for name, dim in dims.items()]
+                self.subspaces = list(dims)
 
             terms = fin.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
             expanded_terms = []
@@ -1369,6 +1409,9 @@ class RDBasis:
         warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
         return self.basis_lin_alg_norm
 
+    def __repr__(self):
+        return f"RDBasis({self.name!r}, dim={self.dim})"
+
     def get_projector_matrices(self):
         """
         Returns the projector matrices for the basis: the matrix units |i><j|, with a single 1 in row i and
@@ -1569,6 +1612,9 @@ class RDCompositeBasis:
                 mat[i, j] = 1
                 self.__elements_projected.append(self._project(mat))
         self.__elements_projected = np_array(self.__elements_projected, dtype=object).reshape(self.dim, self.dim)
+
+    def __repr__(self):
+        return f"RDCompositeBasis({self.bases!r})"
 
     @property
     def basis_ling_alg_norm(self):
