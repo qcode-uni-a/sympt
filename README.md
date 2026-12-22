@@ -239,7 +239,7 @@ supported dependencies, and runs every example notebook):
 ```bash
 pip install -e . --group test        # or: uv pip install -e . --group test
 pytest
-pip install --group examples         # the example notebooks (F1 and F2 need LaTeX for their plots)
+pip install --group examples         # the example notebooks
 pytest --nbmake examples
 ```
 

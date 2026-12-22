@@ -81,8 +81,6 @@ jobs:
       with:
         python-version: "3.15"
         activate-environment: true
-    - name: LaTeX for the plots (matplotlib usetex)
-      run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends texlive-latex-extra cm-super dvipng
     - name: Install
       run: uv pip install . --group examples
     - name: Run the notebooks
@@ -96,3 +94,15 @@ jobs:
     - uses: astral-sh/setup-uv@v10.4.2
     - run: uv build
     - run: uvx twine check --strict dist/*
+
+  # what the rule for `main` requires: one name that stays when jobs are added or Python versions change
+  all:
+    name: All checks
+    if: always()
+    needs: [ lint, types, test, examples, build ]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Every job passed
+      run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+      env:
+        RESULTS: ${{ toJSON(needs) }}
