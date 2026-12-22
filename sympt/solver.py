@@ -76,6 +76,7 @@ from sympy import (
 from sympy import Matrix as sp_Matrix
 from sympy import Rational as sp_Rational
 from sympy import eye as sp_eye
+from sympy import factor as sp_factor
 from sympy import factorial as sp_factorial
 from sympy import nsimplify as sp_nsimplify
 from sympy import simplify as sp_simplify
@@ -235,6 +236,12 @@ def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
         products = [value.conjugate() * matrix[index] for index, value in sp_Matrix(element).todok().items()]
         terms.append(cancel(sp_Add(*products) / (norms if isinstance(norms, int) else norms[i])) * operator)
     return sp_Add(*terms)
+
+
+def factored(expr: Expr) -> Expr:
+    """Returns an expression as one reduced fraction with its factors, unless it has Floats, which can't be factored."""
+    expr = cancel(expr)
+    return expr if expr.has(Float) else sp_factor(expr)
 
 
 def terms_of(element: Expr) -> Sequence[Any]:
@@ -1709,22 +1716,23 @@ class EffectiveFrame:
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(Converted(self.__S, extract_ns), return_form, cache_attrs, "S", "S_corrections")
 
-    def energy(self, state: Mapping[BosonOp | RDBasis, int] | None = None, order: int | None = None) -> Expr:
+    def energy(self, state: Mapping[BosonOp | RDBasis, int] | int | None = None, order: int | None = None) -> Expr:
         """
         Returns the energy of a state, if the effective Hamiltonian is diagonal in it.
 
         Parameters
         ----------
-        state : dict, optional
+        state : dict or int, optional
             ``{a: 1, spin: 0}``: the number of bosons for modes, and the number of the state for subspaces, which is its
-            row in the matrices of the basis. All others are 0 (default is None: all of them).
+            row in the matrices of the basis. All others are 0 (default is None: all of them). For a Hamiltonian given
+            as a matrix, it can also be the row of the state, without bosons.
         order : int, optional
             Only the term of this perturbative order (default is None: the sum of all orders).
 
         Returns
         -------
         Expr
-            The energy.
+            The energy, with one factored fraction for each order.
 
         Raises
         ------
@@ -1739,9 +1747,14 @@ class EffectiveFrame:
         >>> frame.energy({spin: 0}) - frame.energy({spin: 1})  # the frequency of a spin, with the Lamb shift
         """
         solved_order = self.__check_solved()
-        state, subspaces = dict(state or {}), self.subspaces or []
+        index, dim = 0, self.__Hs_final[0].expr[0].fn.rows
+        if isinstance(state, int):
+            if state not in range(dim):
+                raise ValueError(f"The Hamiltonian has the states 0 to {dim - 1}, not {state}.")
+            index, state, subspaces = state, {}, []
+        else:
+            state, subspaces = dict(state or {}), self.subspaces or []
         bosons = {mode_of(N): state.pop(mode_of(N), 0) for N in self.__structure}
-        index = 0
         for subspace in subspaces:
             number = state.pop(subspace, 0)
             if number not in range(subspace.dim):
@@ -1765,7 +1778,7 @@ class EffectiveFrame:
                     "The effective Hamiltonian couples this state to others, so it has no energy of its own. "
                     "method='FD' eliminates all couplings."
                 )
-            energy += matrix[index, index] if matrix.rows > index else S.Zero
+            energy += factored(matrix[index, index]) if matrix.rows > index else S.Zero
         return energy
 
     def interaction(self, x: BosonOp | RDBasis, y: BosonOp | RDBasis, order: int | None = None) -> Expr:
@@ -1787,7 +1800,7 @@ class EffectiveFrame:
         Returns
         -------
         Expr
-            The interaction, with one fraction for each order.
+            The interaction, with one factored fraction for each order: its denominator shows the resonances.
 
         Raises
         ------
@@ -1803,7 +1816,7 @@ class EffectiveFrame:
         both = {x: 2} if x == y else {x: 1, y: 1}
         return sp_Add(
             *[
-                cancel(self.energy(both, k) - self.energy({x: 1}, k) - self.energy({y: 1}, k) + self.energy({}, k))
+                factored(self.energy(both, k) - self.energy({x: 1}, k) - self.energy({y: 1}, k) + self.energy({}, k))
                 for k in (range(solved_order + 1) if order is None else [order])
             ]
         )
