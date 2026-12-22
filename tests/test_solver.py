@@ -208,6 +208,24 @@ def test_get_H_before_solve(two_level):
         frame.get_H()
 
 
+def test_no_result_after_a_failed_solve(two_level):
+    # get_H returned the orders computed before the error, here only H0
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega * Spin.basis[0], g * sx, subspaces=[Spin], verbose=False)
+    with pytest.raises(ValueError, match="degenerate"):
+        frame.solve(max_order=2)
+    for read in (frame.get_H, frame.get_U, frame.get_S, frame.project_bosons, lambda: frame.rotate(sz)):
+        with pytest.raises(AttributeError, match="has not been solved"):
+            read()
+
+    # nor the result of an earlier solve
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False).solve(max_order=2)
+    with pytest.raises(ValueError, match="mask must be provided"):
+        frame.solve(max_order=2, method="ACE")
+    with pytest.raises(AttributeError, match="has not been solved"):
+        frame.get_H()
+
+
 def test_ace_with_a_mask_built_from_a_matrix(rabi):
     # the mask's subspaces used to be stored as RDBasis objects, so the solver's check always failed
     frame, omega, Omega, g, a, ad, sx, sz = rabi

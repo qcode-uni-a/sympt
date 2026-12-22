@@ -775,6 +775,24 @@ class EffectiveFrame:
         if self.verbose:
             logger.info(message)
 
+    def __check_solved(self) -> int:
+        """
+        Checks that there is a result to read.
+
+        Returns
+        -------
+        int
+            The order solved for.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run, or stopped with an error.
+        """
+        if self.__solved is None:
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        return self.__solved[1]
+
     def get_commutation_relations(self) -> dict[Expr, Expr]:
         """
         Returns the bosonic commutation relations of the Hamiltonian's bosonic modes.
@@ -1084,6 +1102,10 @@ class EffectiveFrame:
             because its energy denominator vanishes.
         """
 
+        # until this solve is complete there is no result, also none of an earlier one: after an error, get_H used to
+        # return the orders computed so far
+        self.__solved = None
+
         # Prepare the Hamiltonians and perturbative interactions
         H0_expr, B_P = self.__checks_and_prepare_solver(method, mask, max_order)
 
@@ -1165,7 +1187,6 @@ class EffectiveFrame:
             self.__Up = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Up.items()}
 
         # Store the results
-        self.__max_order = max_order
         self.__has_mask = mask is not None
         self.__solved = (method.upper(), max_order)
 
@@ -1430,8 +1451,7 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Hs_final"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        self.__check_solved()
         return_form = self.__return_form if return_form is None else return_form
         # Filter out entries with empty expressions.
         self.__Hs_final = {k: v for k, v in self.__Hs_final.items() if v.expr.shape[0] != 0}
@@ -1477,8 +1497,7 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        self.__check_solved()
 
         # Make a copy of U and replace U[0] with an identity operator.
         U = self.__Up.copy()
@@ -1535,11 +1554,10 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
-        if not hasattr(self, "_EffectiveFrame__Up"):
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        solved_order = self.__check_solved()
 
         self.__S = {0: Expression()}
-        for order in range(1, self.__max_order + 1):
+        for order in range(1, solved_order + 1):
             self.__S[order] = -self.__Etas.get(order, Expression())
             for theta in P(order):
                 if len(theta) % 2 == 0:
@@ -1625,13 +1643,12 @@ class EffectiveFrame:
         >>> frame.solve(max_order=2).project_bosons(0)  # the vacuum
         >>> frame.project_bosons({a: 1, b: 0}, order=2)
         """
-        if self.__solved is None:
-            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        solved_order = self.__check_solved()
         return_form = self.__return_form if return_form is None else return_form
         if return_form not in ("operator", "matrix"):
             raise ValueError("Invalid return form. Please choose either: operator or matrix.")
-        if order is not None and order not in range(self.__solved[1] + 1):
-            raise ValueError(f"The Hamiltonian was solved up to order {self.__solved[1]}, not for order {order}.")
+        if order is not None and order not in range(solved_order + 1):
+            raise ValueError(f"The Hamiltonian was solved up to order {solved_order}, not for order {order}.")
 
         modes = {mode_of(N): N for N in self.__structure}
         numbers = (
@@ -1733,8 +1750,9 @@ class EffectiveFrame:
         ValueError
             If `return_form` is not one of the forms above.
         """
+        solved_order = self.__check_solved()
         if max_order is None:
-            max_order = self.__max_order
+            max_order = solved_order
 
         form: str = self.__return_form if return_form is None else return_form
 
