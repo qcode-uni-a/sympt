@@ -93,6 +93,7 @@ from sympy.physics.quantum import Dagger, Operator
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.compat import warn_renamed
+from sympt.shorten import Shortener
 
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
@@ -767,7 +768,7 @@ class Expression:
     def simplify(self, return_dict: bool = False) -> Expression | dict[tuple[tuple, tuple], Matrix]:
         """
         Simplifies the expression: merges the multiplicative groups that have the same infinite part and deltas,
-        adding their `fn` matrices.
+        adding their `fn` matrices, and multiplies matrix elements out where that makes them shorter.
 
         Parameters
         ----------
@@ -791,12 +792,13 @@ class Expression:
         # Each element is added up once: adding the matrices one by one rebuilt the growing sums every time
         # (quadratic in the number of terms). The result is the same.
         result_dict = {}
+        shortener = Shortener()
         for key, groups in merged.items():
             fn = groups[0].fn
             if len(groups) > 1:
                 elements = zip(*[group.fn.flat() for group in groups])
                 fn = Matrix(fn.rows, fn.cols, [Add(*[e for e in element if e is not S.Zero]) for element in elements])
-            result_dict[key] = fn
+            result_dict[key] = fn.applyfunc(shortener.shorten)
 
         if return_dict:
             # Return the dictionary of simplified groups.

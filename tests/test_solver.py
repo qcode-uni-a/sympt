@@ -1,11 +1,12 @@
 """The solver against results known in closed form: a two-level system (exact
 eigenvalues and rotation) and the quantum Rabi model in the dispersive regime."""
 
+import numpy as np
 import pytest
 import sympy as sp
 
-from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDOperator, RDSymbol
-from sympt.solver import Method, exact
+from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDOperator, RDSymbol, hbar, t
+from sympt.solver import Method, exact, is_hidden_zero
 
 # what the fixtures of the same names return
 type TwoLevel = tuple[RDSymbol, RDSymbol, RDBasis, RDOperator, RDOperator]
@@ -159,6 +160,65 @@ def test_degenerate_coupling_raises() -> None:
     frame = EffectiveFrame(sp.diag(0, Omega, E), V, verbose=False)
     frame.solve(max_order=2, method="SW")
     assert sp.simplify(frame.get_H(return_form="matrix")[0, 0] - (-(g**2) / Omega - g**2 / E)) == 0
+
+
+def test_couplings_that_cancel_are_no_couplings() -> None:
+    # states 0 and 1 are degenerate, but their second-order coupling through the other states is 0. The solver didn't see
+    # that and refused to solve: "degenerate"
+    x, y, z = (RDSymbol(name, order=1, real=True) for name in "xyz")
+    w, u, v = (RDSymbol(name, order=0, positive=True) for name in "wuv")
+    for couplings, energies in (
+        ([[x, x, -x], [y, z, y + z]], [w, w, w]),  # x y + x z - x (y + z), over w
+        ([[x * (w + u), -x * (w + v)], [y, y]], [w + u, w + v]),  # 0 once the fractions are combined
+    ):
+        size = 2 + len(energies)
+        H = sp.zeros(size)
+        H[:2, 2:] = sp.Matrix(couplings)
+        H = H + H.T + sp.diag(0, 0, *energies)
+        mask = Block(fin=np.array([[int(i < 2 and j > i) for j in range(size)] for i in range(size)]))
+        H_eff = EffectiveFrame(H, verbose=False).solve(max_order=2, method="ACE", mask=mask).get_H("matrix")
+        shifts = [-sum(c**2 / E for c, E in zip(row, energies)) for row in couplings]
+        assert sp.simplify(sp.Matrix(H_eff)[:2, :2] - sp.diag(*shifts)) == sp.zeros(2)
+
+
+def test_couplings_that_cancel_in_a_driven_system() -> None:
+    # the same with a drive of zeroth-order frequency, where the frequencies are part of the energy denominators: the static
+    # part of the second-order coupling between states 0 and 1 is 0
+    x, y, z = (RDSymbol(name, order=1, real=True) for name in "xyz")
+    w, nu = RDSymbol("w", order=0, positive=True), RDSymbol("nu", order=0, positive=True)
+    H = sp.zeros(5)
+    H[:2, 2:] = sp.cos(nu * t) * sp.Matrix([[x, x, -x], [y, z, y + z]])
+    H = H + H.T + sp.diag(0, 0, w, w, w)
+    mask = Block(fin=np.array([[int(i < 2 and j > i) for j in range(5)] for i in range(5)]))
+    H_eff = EffectiveFrame(H, verbose=False).solve(max_order=2, method="ACE", mask=mask).get_H("matrix")
+    assert sp.simplify(H_eff[0, 1]) == sp.simplify(H_eff[1, 0]) == 0
+    # with couplings that don't cancel, the states are degenerate
+    H[0, 4] = H[4, 0] = x * sp.cos(nu * t)
+    with pytest.raises(ValueError, match="index 0 from the state with index 1.*degenerate"):
+        EffectiveFrame(H, verbose=False).solve(max_order=2, method="ACE", mask=mask)
+
+
+def test_hidden_zeros() -> None:
+    w, u, g = (RDSymbol(name, order=0, positive=True) for name in ("w", "u", "g"))
+    N = Dagger(BosonOp("a")) * BosonOp("a")
+    assert is_hidden_zero(w / (w - u) - u / (w - u) - 1)
+    assert is_hidden_zero((w + N) * (g / (w + N) + 1) - g - w - N)
+    assert is_hidden_zero(sp.exp(w + u) * sp.exp(-w - u) - 1)
+    assert not is_hidden_zero(w / (w - u) - u / (w - u))
+    assert not is_hidden_zero(g * N)
+
+
+def test_results_are_short() -> None:
+    # a time-dependent fourth order used to have thousands of operations, for a few terms that don't cancel
+    w0, w = RDSymbol("w0", order=0, positive=True), RDSymbol("w", order=1, positive=True)
+    E, B, s = (RDSymbol(name, order=1, real=True) for name in ("E", "B", "s"))
+    spin, a = RDBasis("sigma", dim=2), BosonOp("a")
+    _, sx, _, sz = spin.basis
+    V = E * sp.sin(w * t) * (a + Dagger(a)) + sp.I * s * (Dagger(a) - a) * sx
+    frame = EffectiveFrame(hbar * w0 * Dagger(a) * a - B / 2 * sz, V, subspaces=spin, verbose=False).solve(max_order=5)
+    fifth = frame.project_bosons(0, order=5, return_form="matrix")
+    assert fifth == fifth.expand()
+    assert sum(element.count_ops() for element in fifth) < 400
 
 
 def test_dict_forms(two_level: TwoLevel) -> None:
