@@ -805,6 +805,9 @@ class EffectiveFrame:
     plot.matrix(values=None, bosons=4, axes=None):
         Draws the matrices of the Hamiltonian and of the effective one.
 
+    plot.energies(symbol, grid, values=None, states=None, shifts=False, bosons=6, ax=None):
+        Draws energies against a parameter, compared with exact ones.
+
     energy(state=None, order=None):
         Returns the energy of a state.
 
@@ -1894,11 +1897,8 @@ class EffectiveFrame:
         solved_order = self.__check_solved()
         if self.__do_time_dependent:
             raise ValueError("`check` can't compare driven Hamiltonians yet.")
-        full, orders, _, numbers = self._matrices(values, bosons)
+        full, orders, U, _, numbers = self._matrices(values, bosons)
         effective = [sum(orders[: k + 1]) for k in range(solved_order + 1)]
-        # the first order of U is enough to find the state that belongs to an effective one
-        first_order = numerical_matrix(self.__Up.get(1, Expression()), values, numbers)
-        U = np_eye(len(full)) + np_nan_to_num(first_order, posinf=0, neginf=0)
         errors, edge = largest_errors(full, effective, U, numbers)
 
         if edge > 1e-6:
@@ -1920,19 +1920,30 @@ class EffectiveFrame:
         """
         return FramePlots(self)
 
+    @property
+    def _is_driven(self) -> bool:
+        """Whether the Hamiltonian depends on the time."""
+        self.__check_solved()
+        return self.__do_time_dependent
+
     def _matrices(
         self, values: Mapping[Any, Any] | None, bosons: int | Mapping[BosonOp, int]
-    ) -> tuple[Any, list[Any], list[int], list[int]]:
+    ) -> tuple[Any, list[Any], Any, list[int], list[int]]:
         """
-        Returns the numerical matrices of the Hamiltonian and of each order of the effective one, and what their states
-        are: the dimensions of the finite subspaces, and the number of states of each mode.
+        Returns the numerical matrices of the Hamiltonian, of each order of the effective one, and of U to first order,
+        which is enough to find the exact state that belongs to an effective one. And what their states are: the
+        dimensions of the finite subspaces, and the number of states of each mode.
+
+        One of the values may be an array: then each of them has a matrix, in the last two dimensions.
         """
         self.__check_solved()
         numbers = self.__numbers_of_states(bosons)
         full = numerical_matrix(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()), values, numbers)
         orders = [numerical_matrix(expression, values, numbers) for expression in self.__Hs_final.values()]
         dims = [subspace.dim for subspace in self.subspaces or []] or [self.__Hs_final[0].expr[0].fn.rows]
-        return full, orders, dims, numbers
+        first_order = numerical_matrix(self.__Up.get(1, Expression()), values, numbers)
+        U = np_eye(full.shape[-1]) + np_nan_to_num(first_order, posinf=0, neginf=0)
+        return full, orders, U, dims, numbers
 
     def __numbers_of_states(self, bosons: int | Mapping[BosonOp, int]) -> list[int]:
         """Returns the number of states for each mode, from one for all or a dict."""
@@ -1973,22 +1984,7 @@ class EffectiveFrame:
         >>> frame.energy({spin: 0}) - frame.energy({spin: 1})  # the frequency of a spin, with the Lamb shift
         """
         solved_order = self.__check_solved()
-        index, dim = 0, self.__Hs_final[0].expr[0].fn.rows
-        if isinstance(state, int):
-            if state not in range(dim):
-                raise ValueError(f"The Hamiltonian has the states 0 to {dim - 1}, not {state}.")
-            index, state, subspaces = state, {}, []
-        else:
-            state, subspaces = dict(state or {}), self.subspaces or []
-        bosons = {mode_of(N): state.pop(mode_of(N), 0) for N in self.__structure}
-        for subspace in subspaces:
-            number = state.pop(subspace, 0)
-            if number not in range(subspace.dim):
-                raise ValueError(f"{subspace.name} has the states 0 to {subspace.dim - 1}, not {number}.")
-            index = index * subspace.dim + number
-        if state:
-            raise ValueError(f"Not a mode or subspace of the Hamiltonian: {', '.join(map(str, state))}.")
-
+        index, bosons = self._state(state)
         energy = S.Zero
         for k in range(solved_order + 1) if order is None else [order]:
             matrix = self.project_bosons(bosons, k, "matrix")
@@ -2006,6 +2002,25 @@ class EffectiveFrame:
                 )
             energy += factored(matrix[index, index]) if matrix.rows > index else S.Zero
         return energy
+
+    def _state(self, state: Mapping[BosonOp | RDBasis, int] | int | None) -> tuple[int, dict[BosonOp, int]]:
+        """Returns the row in the finite part and the numbers of bosons of a state, given as for `energy`."""
+        index, dim = 0, self.__Hs_final[0].expr[0].fn.rows
+        if isinstance(state, int):
+            if state not in range(dim):
+                raise ValueError(f"The Hamiltonian has the states 0 to {dim - 1}, not {state}.")
+            index, state, subspaces = state, {}, []
+        else:
+            state, subspaces = dict(state or {}), self.subspaces or []
+        bosons = {mode_of(N): state.pop(mode_of(N), 0) for N in self.__structure}
+        for subspace in subspaces:
+            number = state.pop(subspace, 0)
+            if number not in range(subspace.dim):
+                raise ValueError(f"{subspace.name} has the states 0 to {subspace.dim - 1}, not {number}.")
+            index = index * subspace.dim + number
+        if state:
+            raise ValueError(f"Not a mode or subspace of the Hamiltonian: {', '.join(map(str, state))}.")
+        return index, bosons
 
     def interaction(self, x: BosonOp | RDBasis, y: BosonOp | RDBasis, order: int | None = None) -> Expr:
         """

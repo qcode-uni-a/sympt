@@ -12,7 +12,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 - the [ZZ interaction, dispersive shift, cross-Kerr interaction and anharmonicity](#interactions),
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
 - [how accurate the result is](#how-accurate-is-it),
-- [a plot of what was eliminated](#before-and-after),
+- plots: [what was eliminated](#before-and-after), and [energies against a parameter](#where-it-holds),
 - [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
 
 The example is a pair of coupled transmons:
@@ -96,6 +96,18 @@ frame.plot.matrix({omega_1: 4.4, omega_2: 5.0, alpha: 0.25, g: 0.05}, bosons=3);
 ```
 
 The states are named by their numbers of bosons, here $|n_a n_b\rangle$, with the state of a finite subspace in front. Plots need matplotlib, which `pip install sympt[plot]` installs too.
+
+(where-it-holds)=
+## Energies against a parameter
+
+`plot.energies` shows for which values the formula holds: where the lines leave the dots, it fails. Here, $|11\rangle$ and $|02\rangle$ have the same energy at $\omega_1 = 4.75$. With `shifts=True` it draws how far the coupling shifts each level, which is easier to see than the energies themselves:
+
+```{code-cell} ipython3
+values = {omega_2: 5.0, alpha: 0.25, g: 0.02}
+frame.plot.energies(omega_1, np.linspace(4.5, 4.9, 200), values, shifts=True);
+```
+
+By default it shows the states with up to one boson in each mode. Others are given as for `energy`: `states=[{a: 1}, {a: 1, b: 1}]`.
 
 (numerical-functions)=
 ## Numerical functions: `lambdify`

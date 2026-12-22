@@ -92,12 +92,14 @@ def numerical_matrix(operator: Expression, values: Mapping[Any, Any] | None, bos
     """
     Returns the matrix of an operator in the number form, for one set of values, or 0 if the operator is 0.
 
-    The values go into the formulas first, which is much faster than `matrix_function` with arguments.
+    The values go into the formulas first, which is much faster than `matrix_function` with arguments. Only an array as a
+    value stays an argument.
     """
-    numbers = {symbol: sympify(value) for symbol, value in (values or {}).items()}
+    arrays = {symbol: np.asarray(value) for symbol, value in (values or {}).items() if np.ndim(value)}
+    numbers = {symbol: sympify(value) for symbol, value in (values or {}).items() if symbol not in arrays}
     groups = [group.with_fn(replaced(group.fn, numbers)) for group in operator.simplify(shorten=False).expr]
     groups = [group for group in groups if group != 0]
-    return matrix_function(Expression(groups), [], bosons, "numpy")() if groups else 0
+    return matrix_function(Expression(groups), list(arrays), bosons, "numpy")(*arrays.values()) if groups else 0
 
 
 def largest_errors(full: Any, effective: Sequence[Any], U: Any, bosons: Sequence[int]) -> tuple[list[float], float]:
