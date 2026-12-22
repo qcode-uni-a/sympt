@@ -55,7 +55,7 @@ The result above still has terms with $a^2$, because the Schrieffer–Wolff tran
 frame.solve(max_order=2, method="FD").get_H()
 ```
 
-For `"ACE"`, a `Block` says which couplings to eliminate, by their finite part and their bosonic part. The Hermitian conjugate is added automatically:
+For `"ACE"`, a `Block` says which couplings to eliminate, by their finite part and their bosonic part. The Hermitian conjugate is added automatically. With several finite subspaces, list them in the same order as for the frame:
 
 ```{code-cell} ipython3
 from sympt import Block
