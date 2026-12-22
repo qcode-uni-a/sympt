@@ -37,9 +37,13 @@ Dependencies
 See `dependencies` in pyproject.toml.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import product
+from math import prod
 from types import SimpleNamespace
-from typing import Union
+from typing import Any, Literal, NoReturn, TypeVar, overload
 
 from numpy import all as np_all
 from numpy import any as np_any
@@ -56,9 +60,11 @@ from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import (
     Add,
+    Basic,
     Expr,
     I,
     Matrix,
+    MatrixBase,
     Mul,
     MutableDenseMatrix,
     Pow,
@@ -89,12 +95,18 @@ from sympy.physics.quantum.boson import BosonOp
 
 from sympt.compat import warn_renamed
 
+Subspace = TypeVar("Subspace", bound="RDBasis | str")
+
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
 global_variables = ["hbar", "t"]
 
 
-def as_subspaces(subspaces):
+@overload
+def as_subspaces(subspaces: None) -> None: ...
+@overload
+def as_subspaces(subspaces: Subspace | Sequence[Subspace]) -> list[Subspace]: ...
+def as_subspaces(subspaces: Any) -> list[Any] | None:
     """
     Returns the subspaces as a list: a single one doesn't need to be put in a list.
 
@@ -154,7 +166,7 @@ class Blocks:
         Splits an expression (`MulGroup` or `Expression`) into the parts inside and outside the blocks (self).
     """
 
-    def __init__(self, expr=None, subspaces=None):
+    def __init__(self, expr: np_ndarray | None = None, subspaces: list[str] | None = None) -> None:
         """
         Initializes the `Blocks` object.
 
@@ -168,13 +180,13 @@ class Blocks:
             The finite subspaces the blocks are defined on (their names, as in `Block.subspaces`). Default is None.
         """
         self.subspaces = subspaces
-        self.expr = np_empty(0, dtype=object) if expr is None else expr
+        self.expr: np_ndarray = np_empty(0, dtype=object) if expr is None else expr
         self.expr = self.expr[self.expr != 0]
 
         if len(self.expr) > 1:
             self.expr = self.simplify_blocks()
 
-    def simplify_blocks(self):
+    def simplify_blocks(self) -> np_ndarray:
         """
         Simplifies the block collection by merging the blocks that have the same infinite part (`inf`) and
         deltas: their finite parts are combined with a logical OR.
@@ -182,12 +194,12 @@ class Blocks:
         Returns
         -------
         ndarray
-            A NumPy array of the merged `Block` objects (an empty `Blocks` object if there are no blocks).
+            A NumPy array of the merged `Block` objects.
         """
         blocks = self.expr
 
         if not np_any(blocks):
-            return Blocks()
+            return blocks
 
         # Extract the 'infinite' part (`inf`) of each block using vectorization.
         inf_part = np_vectorize(lambda x: x.inf)(blocks)
@@ -212,7 +224,7 @@ class Blocks:
         # The key provides the `inf` and `delta`, and the value is the combined `fin`.
         return np_array([Block(fn, inf, dict(delta)) for (inf, delta), fn in result_dict.items()])
 
-    def hermitian(self):
+    def hermitian(self) -> Blocks:
         """
         Returns the Hermitian conjugate of the current block collection.
 
@@ -223,7 +235,7 @@ class Blocks:
         """
         return Blocks(np_array([block.hermitian() for block in self.expr]), subspaces=self.subspaces)
 
-    def __add__(self, other):
+    def __add__(self, other: Block | Blocks | Literal[0]) -> Blocks:
         """
         Adds a `Block` or `Blocks` object to the current block collection.
 
@@ -254,7 +266,7 @@ class Blocks:
             return Blocks(np_append(self.expr, other), subspaces=subspaces)
         return Blocks(np_concatenate([self.expr, other.expr]), subspaces=subspaces)
 
-    def add_structure(self, structure):
+    def add_structure(self, structure: Mapping[Expr, int]) -> None:
         """
         Adds the structure of the bosonic subspaces to each block (see `Block.add_structure`), so that their
         deltas can be compared with those of `MulGroup` objects. Must be called before `apply_mask`.
@@ -268,7 +280,7 @@ class Blocks:
         for block in self.expr:
             block.add_structure(structure)
 
-    def apply_mask(self, expr: Union["MulGroup", "Expression"]):
+    def apply_mask(self, expr: MulGroup | Expression) -> tuple[Expression, Expression]:
         """
         Applies a mask based on `self` to the given expression: splits it into the parts inside and outside the
         blocks.
@@ -364,7 +376,7 @@ class Blocks:
 
             return true_expr, false_expr
 
-    def _repr_latex_(self):
+    def _repr_latex_(self) -> str:
 
         if len(self.expr) == 0:
             return "$0$"
@@ -414,11 +426,11 @@ class Block:
 
     def __init__(
         self,
-        fin: Union[MutableDenseMatrix, np_ndarray, Expr, "RDOperator"] = None,
-        inf: Expr = None,
-        deltas=None,
-        subspaces=None,
-    ):
+        fin: MutableDenseMatrix | np_ndarray | Expr | None = None,
+        inf: Expr | None = None,
+        deltas: dict[Expr, Any] | None = None,
+        subspaces: RDBasis | str | Sequence[RDBasis | str] | None = None,
+    ) -> None:
         """
         Initializes a block with a finite and an infinite part, as well as deltas.
 
@@ -450,8 +462,10 @@ class Block:
         """
         # stored as names, whether given as RDBasis objects or names: the solver compares them with its subspaces'
         # names (a matrix-built block used to keep the objects, so the comparison always failed)
-        subspaces = as_subspaces(subspaces)
-        self.subspaces = None if subspaces is None else [getattr(subspace, "name", subspace) for subspace in subspaces]
+        finite: list[Any] | None = as_subspaces(subspaces)
+        self.subspaces: list[str] | None = (
+            None if finite is None else [getattr(subspace, "name", subspace) for subspace in finite]
+        )
 
         if fin is None and inf is None:
             raise ValueError("fin and inf cannot be both None")
@@ -466,7 +480,7 @@ class Block:
             raise ValueError("fin must be a MutableDenseMatrix (NumPy array) or Expr")
 
         if isinstance(fin, Expr) or isinstance(fin, RDOperator):
-            if subspaces is None:
+            if finite is None:
                 # the operators know their subspace and its dimension; only the order of several is ambiguous
                 dims = {op.subspace: op.matrix.shape[0] for op in fin.atoms(RDOperator)}
                 if len(dims) != 1:
@@ -474,7 +488,7 @@ class Block:
                         "subspaces must be provided when fin does not act on exactly one subspace: pass the Hamiltonian's, "
                         f"in the same order. fin acts on: {', '.join(sorted(dims)) or 'none'}."
                     )
-                subspaces = [SimpleNamespace(name=name, dim=dim) for name, dim in dims.items()]
+                finite = [SimpleNamespace(name=name, dim=dim) for name, dim in dims.items()]
                 self.subspaces = list(dims)
 
             terms = fin.expand().as_ordered_terms()  # Expand and get ordered terms from the expression to group
@@ -497,17 +511,11 @@ class Block:
                 # Keep the split factors of this term
                 expanded_terms.append(result_dict)
 
-            result_fin = None
-            for term in expanded_terms:
-                fin_matrix = get_matrix(term["finite"], subspaces) * Mul(*term["other"])
-                if result_fin is None:
-                    result_fin = fin_matrix
-                    continue
-                result_fin += fin_matrix
-            fin = np_array(sp_simplify(result_fin)) != 0
+            matrices = [get_matrix(term["finite"], finite) * Mul(*term["other"]) for term in expanded_terms]
+            fin = np_array(sp_simplify(sum(matrices[1:], matrices[0]))) != 0
 
         if fin is None:
-            fin = [[1]]
+            fin = np_array([[1]])
 
         if not np_all(np_isin(fin, [0, 1, True, False])):
             raise ValueError("fin must be a MutableDenseMatrix (NumPy array) of only 0 (False) or 1 (True)")
@@ -524,13 +532,15 @@ class Block:
         self.fin_not = np_logical_not(self.fin)
         self.inf = inf
 
-        # If `deltas` is not provided and `inf` is given, compute the deltas based on the infinite part.
-        if deltas is None and inf is not None:
-            self.deltas = {}
+        self.deltas: dict[Any, Any] = {}
+        # Without an infinite part there are no bosonic shifts; otherwise use the given `deltas`, or compute them.
+        if inf is not None and deltas is not None:
+            self.deltas = deltas
+        elif inf is not None:
             # Iterate over the factors in the infinite part (`inf`), which are bosonic operators.
             for i, n in enumerate(inf.as_ordered_factors()):
                 # Assume the factor is a bosonic operator.
-                a_op: BosonOp = n
+                a_op: Any = n
                 # Initialize the exponent to 1.
                 a_exp = 1
                 # If the factor is a power, extract the base and exponent.
@@ -543,9 +553,6 @@ class Block:
                 n_op = Dagger(a_op) * a_op if a_op.is_annihilation else a_op * Dagger(a_op)
                 # Update the delta value based on the number operator and exponent.
                 self.deltas[n_op] = self.deltas.get(n_op, 0) + (-1) ** a_op.is_annihilation * a_exp
-        else:
-            # Without an infinite part there are no bosonic shifts; otherwise use the given `deltas`.
-            self.deltas = deltas if inf is not None else {}
 
         # Check if the block contains a fully diagonal component.
         if self.has_diagonal():
@@ -553,7 +560,7 @@ class Block:
                 "This block contains a fully diagonal component. It should be a Block with only off-diagonal elements."
             )
 
-    def hermitian(self):
+    def hermitian(self) -> Block:
         """
         Returns the Hermitian conjugate of the block.
 
@@ -566,7 +573,7 @@ class Block:
             return Block(self.fin.T, subspaces=self.subspaces)
         return Block(self.fin.T, Dagger(self.inf), subspaces=self.subspaces)
 
-    def has_diagonal(self):
+    def has_diagonal(self) -> bool:
         """
         Checks whether the block contains a fully diagonal component: a True element on the diagonal of `fin`,
         with no net change of bosons in any subspace (all deltas zero, or no infinite part).
@@ -579,9 +586,9 @@ class Block:
         inf_diagonal = np_all(list(self.deltas.values()) == np_zeros(len(self.deltas.values())))
         fin_diagonal = np_sum(self.fin.diagonal()) != 0
 
-        return inf_diagonal and fin_diagonal
+        return bool(inf_diagonal and fin_diagonal)
 
-    def add_structure(self, structure):
+    def add_structure(self, structure: Mapping[Expr, int]) -> None:
         """
         Adds the structure of the bosonic subspaces to the block, so that its deltas can be compared with those
         of `MulGroup` objects. Sets `new_deltas`, and turns `fin` and `fin_not` into SymPy matrices of 0 and 1.
@@ -604,7 +611,7 @@ class Block:
         self.fin = Matrix(self.fin * 1)
         self.fin_not = Matrix(self.fin_not * 1)
 
-    def apply_mask(self, expr: "MulGroup"):
+    def apply_mask(self, expr: MulGroup) -> tuple[Expression, Expression]:
         """
         Applies a mask to the given term based on the block (self): splits it, element by element of its finite
         part, into the part inside the block and the part outside. `add_structure` must have been called first.
@@ -630,7 +637,7 @@ class Block:
                 np_array([MulGroup(fin_false, expr.inf, expr.delta, expr.Ns)], dtype=object)
             )
 
-    def __add__(self, other):
+    def __add__(self, other: Block | Blocks | Literal[0]) -> Block | Blocks:
         """
         Adds another block to the current block.
 
@@ -662,18 +669,18 @@ class Block:
             return other + self
         raise ValueError(f"Invalid type {type(other)} for addition. Must be Block or Blocks.")
 
-    def __radd__(self, other):
+    def __radd__(self, other: Block | Blocks | Literal[0]) -> Block | Blocks:
         return self.__add__(other)
 
-    def _latex_(self):
+    def _latex_(self) -> str:
         if self.inf is None:
             return f"{sp_latex(MutableDenseMatrix(self.fin * 1))}"
         return f"{sp_latex(MutableDenseMatrix(self.fin * 1))}  \\cdot {sp_latex(self.inf)}"
 
-    def _repr_latex_(self):
+    def _repr_latex_(self) -> str:
         return f"${self._latex_()}$"
 
-    def __mul__(self, other):
+    def __mul__(self, other: object) -> NoReturn:
         raise ValueError("Block objects cannot be multiplied")
 
 
@@ -716,7 +723,7 @@ class Expression:
         Generates a LaTeX string representation of the expression.
     """
 
-    def __init__(self, expr=None):
+    def __init__(self, expr: Iterable[Any] | None = None) -> None:
         """
         Parameters
         ----------
@@ -729,7 +736,7 @@ class Expression:
         self.expr[:] = groups
         self.is_time_dependent = any(group.is_time_dependent for group in groups)
 
-    def __add__(self, other):
+    def __add__(self, other: Expression | Expr | float) -> Expression:
         """
         Adds another `Expression` or `MulGroup` to this one.
 
@@ -756,7 +763,11 @@ class Expression:
             return self
         raise ValueError("Invalid type for addition.")
 
-    def simplify(self, return_dict=False):
+    @overload
+    def simplify(self, return_dict: Literal[False] = False) -> Expression: ...
+    @overload
+    def simplify(self, return_dict: bool) -> Expression | dict[tuple[tuple, tuple], Matrix]: ...
+    def simplify(self, return_dict: bool = False) -> Expression | dict[tuple[tuple, tuple], Matrix]:
         """
         Simplifies the expression: merges the multiplicative groups that have the same infinite part and deltas,
         adding their `fn` matrices.
@@ -802,7 +813,7 @@ class Expression:
             ]
         )
 
-    def subs(self, substitutions):
+    def subs(self, substitutions: Mapping[Any, Any]) -> Expression:
         """
         Substitutes variables in the expression with given values.
 
@@ -818,13 +829,13 @@ class Expression:
         """
         return Expression(np_vectorize(lambda x: x.subs(substitutions), otypes=[object])(self.expr))
 
-    def __sub__(self, other):
+    def __sub__(self, other: Expression | Expr | float) -> Expression:
         return self + (-other)
 
-    def __neg__(self):
+    def __neg__(self) -> Expression:
         return Expression(-self.expr)
 
-    def __mul__(self, other):
+    def __mul__(self, other: Expression | Expr | complex) -> Expression:
         """
         Multiplies this expression with another `Expression` or a scalar.
 
@@ -848,10 +859,10 @@ class Expression:
             return Expression(result_expression)
         return Expression(self.expr * other)
 
-    def __rmul__(self, other):
+    def __rmul__(self, other: Expr | complex) -> Expression:
         return self.__mul__(other)
 
-    def diff(self, theta):
+    def diff(self, theta: Symbol) -> Expression:
         """
         Differentiates the expression with respect to the given variable.
 
@@ -872,7 +883,7 @@ class Expression:
             return Expression()
         return Expression(np_vectorize(lambda x: x.diff(theta), otypes=[object])(self.expr))
 
-    def dagger(self):
+    def dagger(self) -> Expression:
         """
         Returns the Hermitian conjugate of the expression.
 
@@ -883,12 +894,12 @@ class Expression:
         """
         return Expression(np_vectorize(lambda x: x.dagger(), otypes=[object])(self.expr))
 
-    def __str__(self):
+    def __str__(self) -> str:
         if len(self.expr) == 0:
             return "0"
         return " + ".join([str(expr) for expr in self.expr])
 
-    def _repr_latex_(self):
+    def _repr_latex_(self) -> str:
         if len(self.expr) == 0:
             return "$0$"
         return "$" + " + ".join([sp_latex(expr) for expr in self.expr]) + "$"
@@ -946,8 +957,12 @@ class MulGroup(Expr):
         Returns a LaTeX representation of the group.
     """
 
+    args: tuple[Any, ...]
+    is_time_dependent: bool
+    _fn_has_bosons: bool | None
+
     @property
-    def fn(self):
+    def fn(self) -> Matrix:
         """
         Returns the matrix of functions of number operators associated with the group.
 
@@ -959,7 +974,7 @@ class MulGroup(Expr):
         return self.args[0]
 
     @property
-    def inf(self):
+    def inf(self) -> np_ndarray:
         """
         Returns the multiplicative bosonic operator for each bosonic subspace of the group.
 
@@ -971,7 +986,7 @@ class MulGroup(Expr):
         return self.args[1]
 
     @property
-    def delta(self):
+    def delta(self) -> np_ndarray:
         """
         Returns the shift or offset from the diagonal of each bosonic subspace.
 
@@ -983,7 +998,7 @@ class MulGroup(Expr):
         return self.args[2]
 
     @property
-    def Ns(self):
+    def Ns(self) -> np_ndarray:
         """
         Returns the array representing the number operators for each bosonic subspace.
 
@@ -994,7 +1009,14 @@ class MulGroup(Expr):
         """
         return self.args[3]
 
-    def __new__(cls, fn, inf=[1], delta=[0], Ns=np_ndarray, time_dependent=None):
+    def __new__(
+        cls,
+        fn: Matrix | Expr | complex,
+        inf: np_ndarray | list[Any] = [1],
+        delta: np_ndarray | list[Any] = [0],
+        Ns: Any = np_ndarray,
+        time_dependent: bool | None = None,
+    ) -> Any:
         """
         Parameters
         ----------
@@ -1018,27 +1040,30 @@ class MulGroup(Expr):
             A new `MulGroup` object, or ``S.Zero`` if `fn` or `inf` is zero or empty.
         """
         # (looping is faster than np_any, which first turns the matrix into an array)
-        if not any(map(bool, fn if isinstance(fn, MutableDenseMatrix) else [fn])) or not any(map(bool, inf)):
+        elements: Any = fn if isinstance(fn, MutableDenseMatrix) else [fn]
+        if not any(map(bool, elements)) or not any(map(bool, inf)):
             return S.Zero
         if not isinstance(fn, MutableDenseMatrix):
             fn = MutableDenseMatrix([fn])
-        obj = Expr.__new__(cls, fn, inf, delta, Ns)
+        inf = np_array(inf, dtype=object) if isinstance(inf, list) else inf
+        delta = np_array(delta) if isinstance(delta, list) else delta
+        obj = Expr.__new__(cls, fn, inf, delta, Ns)  # ty: ignore[invalid-argument-type]  (arrays as arguments)
         obj.is_time_dependent = time_dependent is not False and fn.has(t)
         obj._fn_has_bosons = None
 
         return obj
 
     @property
-    def fn_has_bosons(self):
+    def fn_has_bosons(self) -> bool:
         """Whether `fn` contains number operators, looked up once."""
         if self._fn_has_bosons is None:
             self._fn_has_bosons = self.fn.has(BosonOp)
         return self._fn_has_bosons
 
-    def __neg__(self):
+    def __neg__(self) -> Any:
         return MulGroup(-self.fn, self.inf, self.delta, self.Ns, self.is_time_dependent)
 
-    def __add__(self, other):
+    def __add__(self, other: Any) -> Any:
         """
         Adds another `MulGroup` or `Expression` to the current group.
 
@@ -1060,10 +1085,10 @@ class MulGroup(Expr):
             return other + self
         return Expression(np_array([self, other], dtype=object))
 
-    def __sub__(self, other):
+    def __sub__(self, other: Any) -> Any:
         return self + (-other)
 
-    def __mul__(self, other):
+    def __mul__(self, other: Any) -> Any:
         """
         Multiplies this group with another `MulGroup`, an `Expression` or a scalar.
 
@@ -1101,10 +1126,10 @@ class MulGroup(Expr):
             return Expression(np_array([self * term for term in other.expr], dtype=object))
         return MulGroup(self.fn * other, self.inf, self.delta, self.Ns)
 
-    def __rmul__(self, other):
+    def __rmul__(self, other: Any) -> Any:
         return self.__mul__(other)
 
-    def diff(self, theta):
+    def diff(self, theta: Symbol) -> Any:
         """
         Differentiates the group with respect to the given variable.
 
@@ -1124,7 +1149,7 @@ class MulGroup(Expr):
             return MulGroup(0, self.inf, self.delta, self.Ns)
         return MulGroup(sp_diff(self.fn, theta), self.inf, self.delta, self.Ns)
 
-    def dagger(self):
+    def dagger(self) -> Any:
         """
         Returns the Hermitian conjugate of the group.
 
@@ -1146,7 +1171,7 @@ class MulGroup(Expr):
 
         return MulGroup(new_fn, new_inf, new_delta, self.Ns, self.is_time_dependent)
 
-    def subs(self, substitutions):
+    def subs(self, substitutions: Mapping[Any, Any]) -> Any:  # ty: ignore[incompatible-method-override]
         """
         Substitutes variables in the group with given values.
 
@@ -1162,7 +1187,7 @@ class MulGroup(Expr):
         """
         return MulGroup(substitute(self.fn, substitutions), self.inf, self.delta, self.Ns)
 
-    def is_diagonal(self):
+    def is_diagonal(self) -> bool:
         """
         Checks whether the group is diagonal: it creates no bosons in any subspace (all deltas are zero) and `fn`
         has no off-diagonal elements.
@@ -1180,7 +1205,7 @@ class MulGroup(Expr):
             return True
         return False
 
-    def is_t_periodic(self):
+    def is_t_periodic(self) -> bool:
         """
         Checks if the MulGroup contains the symbol `t` inside a ``cos``, ``sin`` or ``exp(I * ...)`` function,
         that is, whether its time dependence is periodic.
@@ -1255,8 +1280,11 @@ class RDOperator(Operator):
         Returns a LaTeX representation of the operator.
     """
 
+    args: tuple[Any, ...]
+    is_identity: bool
+
     @property
-    def name(self):
+    def name(self) -> Symbol:
         """
         Returns the name of the operator.
 
@@ -1268,7 +1296,7 @@ class RDOperator(Operator):
         return self.args[0]
 
     @property
-    def matrix(self):
+    def matrix(self) -> Matrix:
         """
         Returns the matrix representation of the operator, and sets `is_identity`.
 
@@ -1285,7 +1313,7 @@ class RDOperator(Operator):
         return M
 
     @property
-    def subspace(self):
+    def subspace(self) -> str:
         """
         Returns the name of the subspace in which the operator acts.
 
@@ -1296,7 +1324,7 @@ class RDOperator(Operator):
         """
         return str(self.args[2])
 
-    def __new__(cls, name, matrix, subspace):
+    def __new__(cls, name: str | Symbol, matrix: MatrixBase | Basic, subspace: str | Basic) -> RDOperator:
         """
         Creates a new instance of the `RDOperator` class.
 
@@ -1314,15 +1342,12 @@ class RDOperator(Operator):
         RDOperator
             A new `RDOperator` instance.
         """
-        matrix = sympify(matrix)
-        subspace = str(subspace)
-        obj = Operator.__new__(cls, name, matrix, subspace)
-        return obj
+        return Operator.__new__(cls, name, sympify(matrix), str(subspace))
 
-    def _sympystr(self, printer):
+    def _sympystr(self, printer, *args):
         return printer._print(self.name)
 
-    def _latex(self, printer):
+    def _latex(self, printer, *args):
         return printer._print(self.name)
 
 
@@ -1361,7 +1386,7 @@ class RDBasis:
         Projects a given matrix onto the basis.
     """
 
-    def __init__(self, name: str, dim: int = None, projector_form=False):
+    def __init__(self, name: str, dim: int | None = None, projector_form: bool = False) -> None:
         """
         Parameters
         ----------
@@ -1408,15 +1433,15 @@ class RDBasis:
         )
 
     @property
-    def basis_ling_alg_norm(self):
+    def basis_ling_alg_norm(self) -> Any:
         """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
         warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
         return self.basis_lin_alg_norm
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"RDBasis({self.name!r}, dim={self.dim})"
 
-    def get_projector_matrices(self):
+    def get_projector_matrices(self) -> list[Matrix]:
         """
         Returns the projector matrices for the basis: the matrix units |i><j|, with a single 1 in row i and
         column j.
@@ -1434,7 +1459,7 @@ class RDBasis:
                 matrices.append(mat)
         return matrices
 
-    def get_gell_mann(self):
+    def get_gell_mann(self) -> list[Matrix]:
         """
         Generates the Gell-Mann matrices used in the basis.
 
@@ -1472,7 +1497,7 @@ class RDBasis:
 
         return matrices
 
-    def _project(self, to_be_projected: Matrix):
+    def _project(self, to_be_projected: MatrixBase) -> Expr | int:
         """
         Projects a given matrix onto the basis.
 
@@ -1508,7 +1533,7 @@ class RDBasis:
             return 1
         return basis_coeffs.dot(self.basis)
 
-    def project(self, to_be_projected: Matrix):
+    def project(self, to_be_projected: MatrixBase) -> Expr:
         """
         Projects a given matrix onto the basis.
 
@@ -1543,7 +1568,7 @@ class RDCompositeBasis:
     bases : list of RDBasis
         A list of `RDBasis` objects forming the composite basis.
 
-    dim : Integer
+    dim : int
         The total dimension of the composite space: the product of the dimensions of the bases.
 
     basis : ndarray
@@ -1553,7 +1578,7 @@ class RDCompositeBasis:
     basis_matrices : ndarray
         The array of matrix representations for the composite basis elements.
 
-    basis_lin_alg_norm : ndarray or Integer
+    basis_lin_alg_norm : ndarray or int
         The normalization factor of each composite basis element B, ``tr(B^dagger B)`` (`dim` if there is a
         single element).
 
@@ -1572,7 +1597,7 @@ class RDCompositeBasis:
     the trace of the matrix representation of the basis elements.
     """
 
-    def __init__(self, bases: list[RDBasis]):
+    def __init__(self, bases: Sequence[RDBasis]) -> None:
         """
         Initializes the RDCompositeBasis with a list of RDBasis objects.
 
@@ -1584,7 +1609,7 @@ class RDCompositeBasis:
             `RDBasis` object in the list.
         """
         self.bases = bases
-        self.dim = Mul(*[basis.dim for basis in bases])
+        self.dim = prod(basis.dim for basis in bases)
         self.basis = []
 
         self.basis_matrices = []
@@ -1617,16 +1642,16 @@ class RDCompositeBasis:
                 self.__elements_projected.append(self._project(mat))
         self.__elements_projected = np_array(self.__elements_projected, dtype=object).reshape(self.dim, self.dim)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"RDCompositeBasis({self.bases!r})"
 
     @property
-    def basis_ling_alg_norm(self):
+    def basis_ling_alg_norm(self) -> Any:
         """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
         warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
         return self.basis_lin_alg_norm
 
-    def _project(self, to_be_projected):
+    def _project(self, to_be_projected: MatrixBase) -> Expr:
         """
         Projects a given matrix onto the composite basis.
 
@@ -1662,7 +1687,7 @@ class RDCompositeBasis:
 
         return basis_coeffs.dot(self.basis).expand()
 
-    def project(self, to_be_projected):
+    def project(self, to_be_projected: MatrixBase) -> Expr:
         """
         Projects a given matrix onto the composite basis.
 
@@ -1724,10 +1749,12 @@ class RDSymbol(Symbol):
     __slots__ = ("_order",)
 
     @property
-    def order(self):
+    def order(self) -> int | float | Rational:
         return self._order
 
-    def __new__(cls, name, order=0, overwrite=False, **assumptions):
+    def __new__(
+        cls, name: str, order: int | float | Rational = 0, overwrite: bool = False, **assumptions: bool | None
+    ) -> RDSymbol:
         if name in global_variables and not overwrite:
             raise ValueError(f'{name} is a reserved name. Import "{name}" from SymPT instead.')
         if isinstance(order, complex):
@@ -1751,7 +1778,7 @@ class RDSymbol(Symbol):
         return super()._hashable_content() + (self._order,)
 
 
-def substitute(expr, substitutions):
+def substitute(expr: Any, substitutions: Mapping[Any, Any]) -> Any:
     """
     ``expr.subs(substitutions)``, in one pass where that gives the same result: when every key is a symbol and every
     value a number (such as `EffectiveFrame`'s `symbol_values`), ``xreplace`` replaces them all at once, while
@@ -1775,7 +1802,7 @@ def substitute(expr, substitutions):
     return expr.subs(substitutions)
 
 
-def get_matrix(term_finite, subspaces):
+def get_matrix(term_finite: Iterable[Any], subspaces: Iterable[RDBasis]) -> Matrix:
     """
     Builds the matrix of a product of finite operators on the full finite space.
 

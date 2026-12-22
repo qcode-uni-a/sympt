@@ -3,7 +3,7 @@
 import warnings
 
 
-def warn_renamed(old, new):
+def warn_renamed(old: str, new: str) -> None:
     """
     Warns (``FutureWarning``) that ``old`` is the old spelling of ``new``.
 

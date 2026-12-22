@@ -50,6 +50,13 @@ version = {attr = "sympt.__version__"}
 test = ["pytest>=8"]
 examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 
+# the type hints are part of the package: editors and type checkers use them
+[tool.setuptools.package-data]
+sympt = ["py.typed"]
+
+[tool.ty.src]
+include = ["sympt", "tests/test_typing.py"]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = [
