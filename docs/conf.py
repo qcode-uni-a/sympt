@@ -40,7 +40,7 @@ autodoc_typehints = "none"  # the docstrings have the types
 autodoc_member_order = "bysource"
 napoleon_use_ivar = True
 
-myst_enable_extensions = ["dollarmath", "amsmath"]
+myst_enable_extensions = ["amsmath", "colon_fence", "dollarmath"]
 nb_execution_mode = "force"  # the outputs saved in the example notebooks can be older
 nb_output_stderr = "remove"  # progress bars and messages
 # the results in the Markdown pages of sphinx_llm
