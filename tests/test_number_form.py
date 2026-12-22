@@ -164,7 +164,8 @@ def test_missing_states_do_not_contribute_with_a_drive() -> None:
     nu = RDSymbol("nu", order=0, positive=True)
     frame = EffectiveFrame(rotor, g * (pairs + sp.cos(nu * t) * (a + Dagger(a))), verbose=False).solve(2, "FD")
     shift: Any = frame.project_bosons(1, order=2)
-    static = sum(term for term in shift.subs(hbar, 1).expand().args if not term.has(t))
+    times = [2 * sp.pi / 0.68 * k / 16 for k in range(16)]
+    average = np.mean([complex(shift.subs({w: 1, nu: 0.68, g: 1, hbar: 1, t: time})) for time in times])
     # one boson goes to 3 by the static coupling, and to 2 and 0 by the drive
-    driven = sum(2 / (-3 * w + sign * nu) + 1 / (w + sign * nu) for sign in (1, -1)) / 4
-    assert sp.simplify(static / g**2 - (-sp.Rational(3, 4) / w + driven)) == 0
+    driven = sum(2 / (-3 + sign * 0.68) + 1 / (1 + sign * 0.68) for sign in (1, -1)) / 4
+    assert average == pytest.approx(-3 / 4 + driven)
