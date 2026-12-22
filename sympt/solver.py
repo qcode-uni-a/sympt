@@ -56,6 +56,7 @@ from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import Add as sp_Add
 from sympy import (
+    Dummy,
     Expr,
     Float,
     I,
@@ -172,6 +173,28 @@ def raise_degenerate(i: Any, j: Any, Delta: np_ndarray) -> NoReturn:
     )
 
 
+def is_hidden_zero(element: Expr) -> bool:
+    """
+    Whether a matrix element is 0 although it doesn't look like it, such as ``w/(w - W) - W/(w - W) - 1``.
+
+    Slow: only for deciding whether a coupling between degenerate states is one.
+
+    Parameters
+    ----------
+    element : Expr
+        The element, a function of number operators.
+
+    Returns
+    -------
+    bool
+        True if it simplifies to 0.
+    """
+    occupations = {}
+    for a in {op if op.is_annihilation else Dagger(op) for op in element.atoms(BosonOp)}:
+        occupations[Dagger(a) * a] = Dummy("n", integer=True, nonnegative=True)
+    return sp_simplify(at_occupation(element, occupations)) == 0
+
+
 def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bool = False) -> Expression:
     """
     Computes the anti-Hermitian part Eta of the transformation at one order.
@@ -220,7 +243,9 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
             # wrong result without any warning
             for i, j in zip(*P_mat_non_zeros):
                 if D[i, j] == 0:
-                    raise_degenerate(i, j, Delta)
+                    if not is_hidden_zero(P_mat[i, j]):
+                        raise_degenerate(i, j, Delta)
+                    P_mat[i, j] = S.Zero
 
             # a copy: W_delta's arrays are cached, and the 1s only go where nothing is eliminated
             D = D.copy()
@@ -234,10 +259,12 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
             if i == j and not np_any(Delta):
                 raise ValueError("It is not possible to eliminate diagonal elements.")
             corrected_eta = 0
+            degenerate = S.Zero  # the terms that can't be eliminated: they have to add up to 0
             for term in P_mat[i, j].expand().as_ordered_terms():
                 if not term.has(t):
                     if D[i, j] == 0:
-                        raise_degenerate(i, j, Delta)
+                        degenerate += term
+                        continue
                     corrected_eta += term / D[i, j]
                     continue
 
@@ -246,8 +273,11 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
                 ).cancel()  # We assume that the argument for the exponential is in the form of exp(i/hbar Energy t)
                 denominator = D[i, j] + freq_term
                 if denominator == 0:
-                    raise_degenerate(i, j, Delta)
+                    degenerate += term
+                    continue
                 corrected_eta += term / denominator
+            if degenerate != 0 and not is_hidden_zero(degenerate):
+                raise_degenerate(i, j, Delta)
             Eta_mat[i, j] = corrected_eta
 
         Eta = Eta + MulGroup(Eta_mat, mul_group.inf, mul_group.delta, mul_group.Ns)
