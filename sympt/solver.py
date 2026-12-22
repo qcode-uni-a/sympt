@@ -923,13 +923,15 @@ class EffectiveFrame:
             terms, too_long = self.__terms()
             if not too_long:
                 plain += plain_formula(r"H_\mathrm{eff}", terms)
-            content = whole_formula("H_eff", terms, not too_long) + (terms_table(terms) if len(terms) > 1 else "")
+            content = whole_formula(r"H_{\mathrm{eff}}", terms, not too_long) + (
+                terms_table(terms) if len(terms) > 1 else ""
+            )
             if too_long:
                 missing = ", ".join(map(str, too_long))
                 content += f'<p class="soft">Too long to show here: order {missing}. <code>get_H</code> returns the result.</p>'
             used = {symbol for orders in terms.values() for part in orders.values() for symbol in part.free_symbols}
             for a in modes:
-                if (number := Symbol(f"N_{a.name}", real=True)) in used:
+                if (number := Symbol(f"N_{{{a.name}}}", real=True)) in used:
                     content += f'<p class="soft">{math(number)} = {math(Dagger(a) * a)}</p>'
             count = f"{len(terms)} term{'s' if len(terms) != 1 else ''}"
             parts.append(folded("<b>Effective Hamiltonian</b>", content, count, is_open=True))
@@ -944,7 +946,7 @@ class EffectiveFrame:
         Returns the terms of the effective Hamiltonian with their coefficient for each order, and the orders that are too
         long for it: showing a frame must not take long. A symbol N_a stands for the number operator of a mode a.
         """
-        numbers = {N: Symbol(f"N_{mode_of(N).name}", real=True) for N in self.__structure}
+        numbers = {N: Symbol(f"N_{{{mode_of(N).name}}}", real=True) for N in self.__structure}
         basis = RDCompositeBasis(self.subspaces) if self.subspaces else None
         matrices = zip(basis.basis, basis.basis_matrices, strict=True) if basis is not None else []
         diagonal = {S.One, *(operator for operator, matrix in matrices if sp_Matrix(matrix).is_diagonal())}
@@ -979,7 +981,7 @@ class EffectiveFrame:
         order = min((k for k, V in self.__Vs.items() if k > 0 and len(V.expr)), default=None)
         if order is None:
             return []
-        numbers = {N: Symbol(f"N_{mode_of(N).name}", real=True) for N in self.__structure}
+        numbers = {N: Symbol(f"N_{{{mode_of(N).name}}}", real=True) for N in self.__structure}
         symbols = {number_symbol(N): symbol for N, symbol in numbers.items()}
         gaps = get_w_delta(self.__Hs[0])
         dims = [subspace.dim for subspace in self.subspaces or []]
