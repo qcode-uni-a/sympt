@@ -486,6 +486,6 @@ def test_printing() -> None:
     assert Expression([group])._repr_latex_() == f"${latex(group)}$"
     matrix = latex(Matrix([[0, 1], [1, 0]]))
     assert Block(fin=sx)._repr_latex_() == f"${matrix}$"
-    assert Block(fin=sx, inf=a)._repr_latex_() == rf"${matrix}  \cdot a$"
+    assert Block(fin=sx, inf=a)._repr_latex_() == rf"${matrix}  \cdot {{a}}$"
     assert Blocks()._repr_latex_() == "$0$"
-    assert (Block(fin=sx) + Block(fin=sx, inf=a))._repr_latex_() == rf"${matrix} + {matrix}  \cdot a$"
+    assert (Block(fin=sx) + Block(fin=sx, inf=a))._repr_latex_() == rf"${matrix} + {matrix}  \cdot {{a}}$"

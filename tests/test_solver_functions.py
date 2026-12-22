@@ -278,7 +278,10 @@ def test_rotate_extract_ns_only_rewrites() -> None:
     plain, rewritten = (frame.rotate(N, return_form="dict_matrix", extract_ns=extract) for extract in (False, True))
     for n in (0, 3):
         diagonal = [
-            sum((number_state_value(op, sp.Integer(n)) * at_occupation(fn, {N: n}) for op, fn in form.items()), sp.zeros(2))
+            sum(
+                (number_state_value(op, sp.Integer(n)) * at_occupation(fn, {N: n}) for op, fn in form.items()),
+                sp.zeros(2),
+            )
             for form in (plain, rewritten)
         ]
         assert sp.simplify(diagonal[0] - diagonal[1]) == sp.zeros(2)
