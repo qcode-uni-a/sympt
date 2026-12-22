@@ -1,0 +1,52 @@
+# Posts the results of `benchmarks.yml` as a comment on the pull request, and updates it on every
+# push. A separate workflow, because one for a pull request from a fork has no write rights. It runs
+# from main and never runs code of the pull request: it only reads its numbers.
+# See https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/
+
+name: Benchmark comment
+
+on:
+  workflow_run:
+    workflows: ["Benchmarks"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Post the comparison
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@v7  # main
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v8
+      with:
+        name: benchmark-results
+        path: results
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+    - name: Post or update the comment
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        RUN_URL: ${{ github.event.workflow_run.html_url }}
+      run: |
+        # the results come from the pull request: only comment on the one whose head was measured
+        pr=$(cat results/pull_request)
+        [[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::Not a pull request number"; exit 1; }
+        [ "$(gh api "repos/$REPO/pulls/$pr" -q .head.sha)" = "$HEAD_SHA" ] || { echo "Pull request $pr has moved on"; exit 0; }
+        { python3 benchmarks/compare.py results; echo; echo "Measured for ${HEAD_SHA::7}, see [the run]($RUN_URL)."; } > comment.md
+        id=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
+          -q '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- benchmarks -->"))) | .id' | head -n 1)
+        if [ -n "$id" ]; then
+          gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md > /dev/null
+        else
+          gh api --method POST "repos/$REPO/issues/$pr/comments" -F body=@comment.md > /dev/null
+        fi
