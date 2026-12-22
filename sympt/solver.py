@@ -766,6 +766,12 @@ class EffectiveFrame:
     get_H(return_form=None):
         Returns the effective Hamiltonian.
 
+    energy(state=None, order=None):
+        Returns the energy of a state.
+
+    interaction(x, y, order=None):
+        Returns how two excitations shift each other: ZZ, dispersive shift, anharmonicity.
+
     project_bosons(n=0, order=None, return_form=None):
         Returns the effective Hamiltonian in a state with n bosons.
 
@@ -1700,6 +1706,105 @@ class EffectiveFrame:
         }
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(Converted(self.__S, extract_ns), return_form, cache_attrs, "S", "S_corrections")
+
+    def energy(self, state: Mapping[BosonOp | RDBasis, int] | None = None, order: int | None = None) -> Expr:
+        """
+        Returns the energy of a state, if the effective Hamiltonian is diagonal in it.
+
+        Parameters
+        ----------
+        state : dict, optional
+            ``{a: 1, spin: 0}``: the number of bosons for modes, and the number of the state for subspaces, which is its
+            row in the matrices of the basis. All others are 0 (default is None: all of them).
+        order : int, optional
+            Only the term of this perturbative order (default is None: the sum of all orders).
+
+        Returns
+        -------
+        Expr
+            The energy.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If the effective Hamiltonian couples the state to others, or `state` has something that isn't a mode or
+            subspace of the Hamiltonian; and as `project_bosons`.
+
+        Examples
+        --------
+        >>> frame.energy({spin: 0}) - frame.energy({spin: 1})  # the frequency of a spin, with the Lamb shift
+        """
+        solved_order = self.__check_solved()
+        state, subspaces = dict(state or {}), self.subspaces or []
+        bosons = {mode_of(N): state.pop(mode_of(N), 0) for N in self.__structure}
+        index = 0
+        for subspace in subspaces:
+            number = state.pop(subspace, 0)
+            if number not in range(subspace.dim):
+                raise ValueError(f"{subspace.name} has the states 0 to {subspace.dim - 1}, not {number}.")
+            index = index * subspace.dim + number
+        if state:
+            raise ValueError(f"Not a mode or subspace of the Hamiltonian: {', '.join(map(str, state))}.")
+
+        energy = S.Zero
+        for k in range(solved_order + 1) if order is None else [order]:
+            matrix = self.project_bosons(bosons, k, "matrix")
+            matrix = matrix if isinstance(matrix, Matrix) else sp_Matrix([[matrix]])
+            leaves = any(
+                np_any(group.delta)
+                and all(bosons[MODES[N]] + d >= 0 for N, d in zip(group.Ns, group.delta))
+                and any(group.fn[:, index])
+                for group in self.__Hs_final.get(k, Expression()).expr
+            )
+            if leaves or any(matrix[i, index] != 0 for i in range(matrix.rows) if i != index):
+                raise ValueError(
+                    "The effective Hamiltonian couples this state to others, so it has no energy of its own. "
+                    "method='FD' eliminates all couplings."
+                )
+            energy += matrix[index, index] if matrix.rows > index else S.Zero
+        return energy
+
+    def interaction(self, x: BosonOp | RDBasis, y: BosonOp | RDBasis, order: int | None = None) -> Expr:
+        """
+        Returns how much an excitation of x changes the energy of an excitation of y: E11 - E10 - E01 + E00.
+
+        This is the ZZ interaction of two qubits, the cross-Kerr interaction of two modes, and the whole dispersive shift
+        2 chi of a mode and a qubit. For ``x = y`` it is the anharmonicity of a mode, E2 - 2 E1 + E0. All other modes and
+        subspaces are in their state 0.
+
+        Parameters
+        ----------
+        x, y : BosonOp or RDBasis
+            The modes or subspaces. For subspaces, 0 and 1 are the first two rows in the matrices of the basis: with
+            ``W / 2 * sigma_z``, 0 is the state with the higher energy, which changes the sign.
+        order : int, optional
+            Only the term of this perturbative order (default is None: the sum of all orders).
+
+        Returns
+        -------
+        Expr
+            The interaction, with one fraction for each order.
+
+        Raises
+        ------
+        AttributeError, ValueError
+            As `energy`.
+
+        Examples
+        --------
+        >>> frame.interaction(a, b)  # ZZ
+        >>> frame.interaction(a, a)  # the anharmonicity of a
+        """
+        solved_order = self.__check_solved()
+        both = {x: 2} if x == y else {x: 1, y: 1}
+        return sp_Add(
+            *[
+                cancel(self.energy(both, k) - self.energy({x: 1}, k) - self.energy({y: 1}, k) + self.energy({}, k))
+                for k in (range(solved_order + 1) if order is None else [order])
+            ]
+        )
 
     @overload
     def project_bosons(
