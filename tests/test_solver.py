@@ -165,12 +165,22 @@ def test_verbose_is_per_frame(two_level, caplog):
     Omega, g, Spin, sx, sz = two_level
     EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
     caplog.clear()
-    EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=True)
-    assert "initialized successfully" in caplog.text
+    EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=True).solve(method="FD")
+    assert "will be added to the full Hamiltonian" in caplog.text
     caplog.clear()
-    quiet = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False)
-    quiet.solve(max_order=2, method="SW")
+    EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin], verbose=False).solve(method="FD")
     assert caplog.text == ""
+
+
+def test_quick_work_prints_nothing(two_level, capsys, caplog):
+    # no progress bars for work that is done at once, and no messages without news, also for a verbose frame
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz, g * sx, subspaces=[Spin]).solve(max_order=2)
+    for return_form in ("operator", "matrix", "dict"):
+        frame.get_H(return_form)
+    frame.rotate(sx)
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == caplog.text == ""
 
 
 def test_rotate_follows_verbose(two_level, capsys):
