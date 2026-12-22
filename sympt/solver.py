@@ -101,6 +101,13 @@ from sympt.classes import (
     t,
 )
 from sympt.fractions import cancel
+from sympt.input_checks import (
+    check_hermitian,
+    has_all_values,
+    refuse_unknown_operators,
+    strong_mixings,
+    warn_of_strong_mixings,
+)
 from sympt.logging_config import setup_logger
 from sympt.number_form import MODES, NumberGroup, from_number_form, number_symbol, to_number_form
 from sympt.shared_parts import forget_parts
@@ -829,12 +836,17 @@ class EffectiveFrame:
         ------
         ValueError
             If `H` contains RDOperators but `subspaces` is not given, if `subspaces` contains something else than
-            RDBasis objects, or if `H` is a matrix and `V` is not a matrix or has a different shape.
+            RDBasis objects, if `H` is a matrix and `V` is not a matrix or has a different shape, or if `H` or `V`
+            contains operators that SymPT doesn't know, such as sympy's FermionOp or SigmaX.
         """
         if isinstance(H, ImmutableDenseMatrix):
             H = sp_Matrix(H)
         if isinstance(V, ImmutableDenseMatrix):
             V = sp_Matrix(V)
+
+        for operator in (H, V):
+            if operator is not None:
+                refuse_unknown_operators(operator)
 
         self.H_input = drives_as_exponentials(H)
         self.V_input = drives_as_exponentials(V) if V is not None else None
@@ -887,6 +899,22 @@ class EffectiveFrame:
         """
         orders = get_perturbative_expression(expr, self.__structure, self.subspaces)
         return {order: to_number_form(expression) for order, expression in orders.items()}
+
+    def __as_text(self, expression: Expression) -> str:
+        """
+        Writes an operator for a message, in the default return form.
+
+        Parameters
+        ----------
+        expression : Expression
+            The operator, in the number form.
+
+        Returns
+        -------
+        str
+            The operator as text.
+        """
+        return str(self.__prepare_result(from_number_form(expression), self.__return_form))
 
     def __check_solved(self) -> int:
         """
@@ -1146,6 +1174,17 @@ class EffectiveFrame:
 
             H0_expr = self.__Hs[0]
 
+        # with the values, because a symbol that isn't declared as real may have a real one
+        if method == "SW":
+            check_hermitian("H", self.__Hs, self.__as_text)
+            check_hermitian("The perturbation V", self.__Vs, self.__as_text)
+        else:
+            orders = {k: self.__Hs[k] + self.__Vs.get(k, Expression()) for k in self.__Hs}
+            check_hermitian("The Hamiltonian", orders, self.__as_text)
+        self.__compare_with_gaps = self.symbol_values is not None and has_all_values(
+            [*self.__Hs.values(), *self.__Vs.values()]
+        )
+
         # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P and the result
         self.__Up: dict[int, Any] = {0: Expression()}
         self.__Upc: dict[int, Any] = {0: Expression()}
@@ -1207,8 +1246,15 @@ class EffectiveFrame:
             If `method` is unknown, `V` is missing for "SW", `mask` is missing for "ACE", the zeroth order of
             the Hamiltonian is missing, not diagonal or time-dependent, `V` has a zeroth order or diagonal terms
             ("SW"), the time dependence is not periodic or its frequencies have different, negative or
-            non-integer orders, the mask's subspaces are in a different order, or a coupling can't be eliminated
-            because its energy denominator vanishes.
+            non-integer orders, the mask's subspaces are in a different order, a coupling can't be eliminated
+            because its energy denominator vanishes, or the Hamiltonian (with `symbol_values`) is not Hermitian.
+
+        Warns
+        -----
+        UserWarning
+            If the Hamiltonian is Hermitian only for real values of symbols that are not declared as real; or if
+            `symbol_values` has values for all symbols, and a coupling to eliminate is more than 0.1 times the energy
+            gap between its states, for the lowest states of each mode. Perturbation theory may fail then.
         """
 
         # until this solve is complete there is no result, also none of an earlier one: after an error, get_H used to
@@ -1238,6 +1284,7 @@ class EffectiveFrame:
         Ps = get_P_generator(self.__Hs, self.__Vs, self.__Ws, self.__Etas, self.__Ps)
         W_delta = get_w_delta(H0_expr)
         get_W = get_W_generator(self.__Ws, self.__Etas)
+        mixings = []
 
         for order in progress(
             range(1, max_order + 1), desc="Computing the effective Hamiltonian", disable=not self.verbose
@@ -1287,6 +1334,8 @@ class EffectiveFrame:
                 P_to_remove,
                 correct_denominator=self.__do_time_dependent and not self.__is_frequency_perturbative,
             )
+            if self.__compare_with_gaps:
+                mixings += strong_mixings(self.__Etas[order], order)
             self.__Ws[order] = [W_t.simplify() for W_t in get_W(order)]
             W_to_remove, W_to_keep = self.__Ws[order]
             self.__Up[order] = W_to_remove + W_to_keep + self.__Etas[order]
@@ -1302,6 +1351,8 @@ class EffectiveFrame:
                         self.__Ps[order][0] + I * hbar * self.__dtEtas.get(order, Expression()),
                         self.__Ps[order][1],
                     )
+
+        warn_of_strong_mixings(mixings, self.__do_time_dependent)
 
     def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
         """
@@ -1852,13 +1903,14 @@ class EffectiveFrame:
         KeyError
             If `max_order` is higher than the order solved for.
         ValueError
-            If `return_form` is not one of the forms above.
+            If `return_form` is not one of the forms above, or `expr` contains operators that SymPT doesn't know.
 
         Examples
         --------
         >>> frame.solve(max_order=2).rotate(sx)  # what sx looks like in the effective frame
         >>> frame.get_H()  # the effective Hamiltonian: not frame.rotate(H) if H is driven
         """
+        refuse_unknown_operators(expr)
         solved_order = self.__check_solved()
         if max_order is None:
             max_order = solved_order
