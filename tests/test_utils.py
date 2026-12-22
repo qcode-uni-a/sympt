@@ -1,4 +1,4 @@
-"""utils.py: the type dispatch (multimethod), every registered type reaching its function, and grouping by operators."""
+"""utils.py: the order and boson count of every type of factor, and grouping by order and by operators."""
 
 import os
 import subprocess
@@ -67,8 +67,20 @@ def test_bosons(symbols):
     assert get_count_boson(a) == -1
     assert get_count_boson(ad) == 1
     assert get_count_boson(ad**2) == 2
-    for trivial in (2, sp.S.Half, sp.pi, x0, sp.exp(x0)):
+    for trivial in (2, sp.S.Half, sp.pi, x0, sp.exp(x0), sp.Symbol("x"), sp.cos(x0) * x0):
         assert get_count_boson(trivial) == 0
+
+
+def test_types_without_an_order_or_boson_count(symbols):
+    # a TypeError that names the problem, not a guess
+    x0, g, a = symbols
+    with pytest.raises(TypeError, match="not an expression"):
+        get_order(sp.Matrix([[g, 0], [0, g]]))
+    with pytest.raises(TypeError, match="Only expressions and matrices"):
+        group_by_order("g")
+    for factor in (a * Dagger(a), a + 1, sp.exp(a), "a"):
+        with pytest.raises(TypeError, match="Cannot count the bosons"):
+            get_count_boson(factor)
 
 
 def test_group_by_order_expression(symbols):
