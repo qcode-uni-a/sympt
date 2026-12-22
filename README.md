@@ -160,15 +160,16 @@ display(H_eff)
 
 - Central class for setting up and solving perturbative transformations.
 - Methods:
-  - `.solve()`: Perform the transformation.
+  - `.solve()`: Perform the transformation. Returns the frame: `frame.solve(max_order=2).get_H()`.
   - `.get_H()`: Retrieve the effective Hamiltonian (`return_form`: `"operator"`, `"matrix"`, `"dict"`, `"dict_operator"` or `"dict_matrix"`).
   - `.get_U()`, `.get_S()`: Retrieve the transformation U and its generator S (U = exp(-S)).
+  - `.project_bosons(n)`: The effective Hamiltonian with `n` bosons, ⟨n|H_eff|n⟩ (`0`, a symbol, or `{a: 1, b: 0}` for several modes).
   - `.rotate()`: Rotate operators into the new frame.
 
 ### Block
 
 - Used in ACE transformations to specify couplings to eliminate.
-- Example: `mask = Block(fin=sx, inf=a, subspaces=[spin])`
+- Example: `mask = Block(fin=sx, inf=a)`. With several finite subspaces, pass them in the Hamiltonian's order: `subspaces=[spin, charge]`.
 
 ---
 

@@ -29,9 +29,9 @@ from sympt.solver import (
     get_W_generator,
     w_uv_delta,
 )
-from sympt.utils import (
-    P,
-    T,
+from sympt.utils import (  # P and T: importable by name, but not part of `import *`
+    P,  # noqa: F401
+    T,  # noqa: F401
     apply_commutation_relations,
     apply_substituitions,
     apply_substitutions,
@@ -76,8 +76,6 @@ __all__ = [
     "get_W_generator",
     "get_w_delta",
     "w_uv_delta",
-    "P",
-    "T",
     "apply_commutation_relations",
     "apply_substitutions",
     "apply_substituitions",  # the old spelling, with a FutureWarning

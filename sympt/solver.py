@@ -81,12 +81,26 @@ from sympy import eye as sp_eye
 from sympy import factorial as sp_factorial
 from sympy import nsimplify as sp_nsimplify
 from sympy import simplify as sp_simplify
+from sympy import sqrt as sp_sqrt
 from sympy import zeros as sp_zeros
 from sympy.matrices.dense import matrix_multiply_elementwise as sp_elementwise
+from sympy.physics.quantum import Dagger
+from sympy.physics.quantum.boson import BosonOp
 from tqdm import tqdm, trange
 
 # Local imports
-from sympt.classes import Block, Blocks, Expression, MulGroup, RDBasis, RDCompositeBasis, RDOperator, hbar, t
+from sympt.classes import (
+    Block,
+    Blocks,
+    Expression,
+    MulGroup,
+    RDBasis,
+    RDCompositeBasis,
+    RDOperator,
+    as_subspaces,
+    hbar,
+    t,
+)
 from sympt.logging_config import setup_logger
 from sympt.utils import (
     P,
@@ -214,6 +228,103 @@ def get_Eta(W_delta, P_, correct_denominator=False):
         Eta = Eta + MulGroup(Eta_mat, mul_group.inf, mul_group.delta, mul_group.Ns)
 
     return Eta
+
+
+def mode_of(number_operator):
+    """
+    Returns the annihilation operator of a mode's number operator ``Dagger(a) * a``.
+
+    Parameters
+    ----------
+    number_operator : Mul
+        The number operator.
+
+    Returns
+    -------
+    BosonOp
+        The annihilation operator.
+    """
+    return next(op for op in number_operator.atoms(BosonOp) if op.is_annihilation)
+
+
+def order_hint(expression):
+    """
+    Explains how to give a coupling its perturbative order, naming the zeroth-order symbols of the terms.
+
+    Parameters
+    ----------
+    expression : Expression
+        The terms that should not be of order 0.
+
+    Returns
+    -------
+    str
+        The hint, for the end of an error message.
+    """
+    symbols = {symbol for group in expression.expr for symbol in group.fn.free_symbols} - {t, hbar}
+    names = sorted(str(symbol) for symbol in symbols)
+    if not names:
+        return "Multiply couplings by a symbol with a perturbative order, such as RDSymbol('g', order=1)."
+    return (
+        f"A coupling needs a symbol with a perturbative order, such as RDSymbol({names[0]!r}, order=1). "
+        f"Symbols of order 0 in these terms: {', '.join(names)}."
+    )
+
+
+def number_state_value(operator, n):
+    """
+    Computes ``<n| operator |n>`` for a product of the bosonic operators of one mode.
+
+    Parameters
+    ----------
+    operator : Expr
+        A product of (powers of) ``a`` and ``Dagger(a)``, or 1.
+    n : Expr
+        The number of bosons.
+
+    Returns
+    -------
+    Expr
+        The diagonal matrix element: 0 if the product changes the number of bosons.
+    """
+    value, m = S.One, n
+    for factor in reversed(sympify(operator).as_ordered_factors()):
+        base, power = factor.as_base_exp()
+        if not isinstance(base, BosonOp):
+            value *= factor
+            continue
+        for _ in range(int(power)):
+            # a |m> = sqrt(m) |m - 1>, a^dagger |m> = sqrt(m + 1) |m + 1>
+            value *= sp_sqrt(m if base.is_annihilation else m + 1)
+            m += -1 if base.is_annihilation else 1
+    return value if m == n else S.Zero
+
+
+def at_occupation(fn, occupations):
+    """
+    Evaluates a function of number operators for given numbers of bosons.
+
+    Parameters
+    ----------
+    fn : Expr or Matrix
+        The function of the number operators ``Dagger(a) * a``.
+    occupations : dict
+        The number of bosons for each number operator.
+
+    Returns
+    -------
+    Expr or Matrix
+        The function with each number operator replaced by its number.
+    """
+    if any(isinstance(power.base, BosonOp) for power in fn.atoms(Pow)):
+        return fn.subs(occupations)
+    # a^dagger and a only occur as the pair a^dagger a: a^dagger -> n and a -> 1 replaces it in one pass, which is far
+    # faster than subs looking for the product (seconds instead of a fraction of one for large results)
+    pairs = {}
+    for N, n in occupations.items():
+        a = mode_of(N)
+        pairs[a], pairs[Dagger(a)] = S.One, n
+    return fn.xreplace(pairs)
 
 
 def exact(expr):
@@ -514,6 +625,9 @@ class EffectiveFrame:
     get_H(return_form=None):
         Returns the effective Hamiltonian.
 
+    project_bosons(n=0, order=None, return_form=None):
+        Returns the effective Hamiltonian in a state with n bosons.
+
     get_U(return_form=None):
         Returns the transformation U.
 
@@ -537,7 +651,7 @@ class EffectiveFrame:
         V : Expr or Matrix, optional
             The perturbation, of the same type (and shape) as `H`. For "SW", the couplings to eliminate: no
             zeroth-order and no diagonal terms. For "FD" and "ACE" it is added to `H` (default is None).
-        subspaces : list of RDBasis, optional
+        subspaces : RDBasis or list of RDBasis, optional
             The finite subspaces, in the order of the tensor product. Required if `H` contains RDOperators; for a
             matrix Hamiltonian, their dimensions must multiply to its size (default is None).
         symbol_values : dict, optional
@@ -550,8 +664,8 @@ class EffectiveFrame:
         Raises
         ------
         ValueError
-            If `H` contains RDOperators but `subspaces` is not given, or if `H` is a matrix and `V` is not a matrix
-            or has a different shape.
+            If `H` contains RDOperators but `subspaces` is not given, if `subspaces` contains something else than
+            RDBasis objects, or if `H` is a matrix and `V` is not a matrix or has a different shape.
         """
         if isinstance(H, ImmutableDenseMatrix):
             H = sp_Matrix(H)
@@ -575,7 +689,8 @@ class EffectiveFrame:
         del v
         del sint_cost_dict
 
-        self.subspaces = subspaces
+        self.subspaces = as_subspaces(subspaces)
+        self.__solved = None  # (method, max_order) of the last solve
         self.__return_form = "operator"
         self.__structure = count_bosonic_subspaces(self.H_input)
         self.commutation_relations = self.get_commutation_relations()
@@ -585,6 +700,13 @@ class EffectiveFrame:
         self.formatter()
 
         self._info("The EffectiveFrame object has been initialized successfully.")
+
+    def __repr__(self):
+        """A one-line summary: the subspaces, the bosonic modes, and what was solved."""
+        finite = ", ".join(f"{s.name} (dim {s.dim})" for s in self.subspaces or []) or "none"
+        bosons = ", ".join(str(mode_of(N).name) for N in self.__structure) or "none"
+        solved = "not solved yet" if self.__solved is None else "solved with {} to order {}".format(*self.__solved)
+        return f"<EffectiveFrame: subspaces {finite}; bosons {bosons}; {solved}>"
 
     def _info(self, message):
         """
@@ -712,7 +834,8 @@ class EffectiveFrame:
             # Check if the order of the subspaces in the mask is the same as the order of the subspaces in the Hamiltonian
             if mask.subspaces is not None and mask.subspaces != [subspace.name for subspace in self.subspaces]:
                 raise ValueError(
-                    "The order of the subspaces in the mask must be the same as the order of the subspaces in the Hamiltonian"
+                    "The mask must be defined on the Hamiltonian's subspaces, in the same order: pass subspaces= to its "
+                    f"Blocks. Hamiltonian: {[subspace.name for subspace in self.subspaces]}, mask: {mask.subspaces}."
                 )
 
             # Add the structure of the bosonic subspaces to the mask
@@ -748,7 +871,7 @@ class EffectiveFrame:
             if self.__Vs.get(0) is not None:
                 # Check if the zeroth order of the perturbative interaction is zero
                 raise ValueError(
-                    f"The zeroth order of the perturbative interaction is not zero, but it is instead: {self.__Vs.get(0)}"
+                    f"The perturbation V has terms of order 0: {self.__Vs.get(0)}. {order_hint(self.__Vs.get(0))}"
                 )
             for key in list(self.__Vs.keys()):  # iterating through orders of Vs
                 tmp_Vs = self.__Vs[key]
@@ -766,7 +889,10 @@ class EffectiveFrame:
                     # If the off-diagonal terms are not zero
                     if new_vk.expr.shape[0] != 0:
                         # Check if the zeroth order of the Hamiltonian is diagonal
-                        raise ValueError("The zeroth order of the Hamiltonian should be diagonal")
+                        raise ValueError(
+                            f"The zeroth order of the Hamiltonian should be diagonal, but it contains {new_vk}. "
+                            f"{order_hint(new_vk)}"
+                        )
                     # Keep the diagonal terms as the zeroth order
                     self.__Hs[h_order] = new_hk
                     continue
@@ -881,6 +1007,11 @@ class EffectiveFrame:
             If True, the bosonic operators of the effective Hamiltonian and of U are rewritten with the number
             operators on the left: Dagger(a)**2*a becomes (Dagger(a)*a - 1)*Dagger(a) (default is False).
 
+        Returns
+        -------
+        EffectiveFrame
+            The frame itself, so that a result can be read directly: ``frame.solve(max_order=2).get_H()``.
+
         Raises
         ------
         ValueError
@@ -971,6 +1102,7 @@ class EffectiveFrame:
         # Store the results
         self.__max_order = max_order
         self.__has_mask = mask is not None
+        self.__solved = (method.upper(), max_order)
 
         # results converted from an earlier solve (H, U and S, in every form) no longer apply
         for name in list(vars(self)):
@@ -980,6 +1112,7 @@ class EffectiveFrame:
         self._info(
             "The Hamiltonian has been solved successfully. Please use the get_H method to get the result in the desired form."
         )
+        return self
 
     def __prepare_result(self, O_final, return_form="operator", disable=True):
         """
@@ -1341,6 +1474,84 @@ class EffectiveFrame:
         }
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
         return self._convert_form(self.__S, return_form, cache_attrs, "S", "S_corrections")
+
+    def project_bosons(self, n=0, order=None, return_form=None):
+        """
+        Returns the effective Hamiltonian in a state with a fixed number of bosons, ``<n| H_eff |n>``.
+
+        What remains acts on the finite subspaces only: number operators become numbers, and terms that change the
+        number of bosons drop out. Much faster than substituting into the result of `get_H`, which multiplies out
+        all bosonic operators first.
+
+        Parameters
+        ----------
+        n : int, Expr or dict, optional
+            The number of bosons in every mode, or ``{a: n_a, b: n_b}`` with one for each mode. It may be a symbol
+            (default is 0, the vacuum).
+        order : int, optional
+            Only the term of this perturbative order (default is None: the sum of all orders).
+        return_form : str, optional
+            'operator' or 'matrix' (default is None: 'matrix' for a matrix Hamiltonian without subspaces, else
+            'operator').
+
+        Returns
+        -------
+        Expr or Matrix
+            The projected Hamiltonian.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If `return_form` is another form, `n` is negative or not an integer, `n` doesn't have exactly the modes
+            of the Hamiltonian, `order` was not solved for, or an energy denominator vanishes in this state.
+
+        Examples
+        --------
+        >>> frame.solve(max_order=2).project_bosons(0)  # the vacuum
+        >>> frame.project_bosons({a: 1, b: 0}, order=2)
+        """
+        if not hasattr(self, "_EffectiveFrame__Hs_final"):
+            raise AttributeError("The Hamiltonian has not been solved yet. Please run the `solve` method first.")
+        return_form = self.__return_form if return_form is None else return_form
+        if return_form not in ("operator", "matrix"):
+            raise ValueError("Invalid return form. Please choose either: operator or matrix.")
+        if order is not None and order not in range(self.__solved[1] + 1):
+            raise ValueError(f"The Hamiltonian was solved up to order {self.__solved[1]}, not for order {order}.")
+
+        modes = {mode_of(N): N for N in self.__structure}
+        numbers = (
+            {a: sympify(value) for a, value in n.items()} if isinstance(n, dict) else dict.fromkeys(modes, sympify(n))
+        )
+        if set(numbers) != set(modes):
+            raise ValueError(
+                f"n must have a number for each mode of the Hamiltonian ({list(modes)}), not {list(numbers)}."
+            )
+        if any(value.is_negative or value.is_integer is False for value in numbers.values()):
+            raise ValueError(f"The number of bosons must be a non-negative integer, not {n}.")
+        occupations = {N: numbers[a] for a, N in modes.items()}
+
+        shape = self.__Hs_final[0].expr[0].fn.shape
+        # each order is one term without bosonic operators, converted on its own as in get_H (added up first, they
+        # would end up in one large fraction)
+        inf, delta = np_array([S.One] * max(len(modes), 1), dtype=object), np_zeros(max(len(modes), 1), dtype=int)
+        Ns = np_array(list(self.__structure), dtype=object)
+        result = sp_zeros(*shape) if return_form == "matrix" and shape[0] > 1 else S.Zero
+        for k, expression in self.__Hs_final.items():
+            if order is not None and k != order:
+                continue
+            fn = sp_zeros(*shape)
+            for group in expression.expr:
+                weight = Mul(*[number_state_value(op, occupations[N]) for N, op in zip(group.Ns, group.inf)])
+                if weight == 0:  # also skips functions of N that are singular where their term vanishes
+                    continue
+                fn += weight * at_occupation(group.fn, occupations)
+            if fn.has(S.ComplexInfinity, S.NaN):
+                raise ValueError(f"An energy denominator vanishes for {numbers}: the states are degenerate there.")
+            if not fn.is_zero_matrix:
+                result += self.__prepare_result(Expression(np_array([MulGroup(fn, inf, delta, Ns)])), return_form)
+        return result
 
     def rotate(self, expr, max_order=None, return_form=None, extract_ns=False):
         """
