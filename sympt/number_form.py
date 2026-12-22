@@ -23,6 +23,7 @@ from sympy.physics.quantum.boson import BosonOp
 from sympy.polys.matrices import DomainMatrix
 
 from sympt.classes import Expression, MulGroup
+from sympt.shared_parts import adjoint, contains, replaced
 from sympt.shorten import NotShortened, Shortener
 from sympt.utils import normal_ordered
 
@@ -76,7 +77,7 @@ class NumberGroup(MulGroup):
     def fn_has_bosons(self) -> bool:
         """Whether `fn` contains number operators, looked up once."""
         if self._fn_has_bosons is None:
-            self._fn_has_bosons = bool(self.fn.free_symbols.intersection(self.Ns))
+            self._fn_has_bosons = contains(self.fn, frozenset(self.Ns))
         return self._fn_has_bosons
 
     def shifted(self, change: Any) -> Matrix:
@@ -88,7 +89,7 @@ class NumberGroup(MulGroup):
             return self.fn
         shifts = self.__dict__.setdefault("_shifted", {})
         if key not in shifts:
-            shifts[key] = self.fn.xreplace({n: n + d for n, d in zip(self.Ns, key) if d})
+            shifts[key] = replaced(self.fn, {n: n + d for n, d in zip(self.Ns, key) if d})
         return shifts[key]
 
     def __mul__(self, other: Any) -> Any:
@@ -102,7 +103,7 @@ class NumberGroup(MulGroup):
 
     def dagger(self) -> Any:
         # (f(N) L_k)^dagger = L_-k f*(N) = f*(N + k) L_-k
-        fn = self.shifted(self.delta).T.applyfunc(Dagger)
+        fn = adjoint(self.shifted(self.delta))
         return group(fn, -self.delta, self.Ns, self.is_time_dependent)
 
 

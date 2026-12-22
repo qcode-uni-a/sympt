@@ -15,6 +15,7 @@ from sympt import (
     Expression,
     MulGroup,
     RDBasis,
+    RDCompositeBasis,
     RDOperator,
     RDSymbol,
     commutator,
@@ -29,6 +30,7 @@ from sympt.solver import (
     get_P_generator,
     get_w_delta,
     get_W_generator,
+    in_operators,
     mode_of,
     number_state_value,
     order_hint,
@@ -265,6 +267,20 @@ def test_extract_ns_only_rewrites() -> None:
     for n in (0, 1, 4):
         difference = plain.project_bosons(n, return_form="matrix") - rewritten.project_bosons(n, return_form="matrix")
         assert sp.simplify(difference) == sp.zeros(2)
+
+
+def test_coefficients_of_the_operators() -> None:
+    # tr(B^dagger M) / tr(B^dagger B) for each operator of a basis, as when the matrix is projected
+    tau = RDBasis("tau", dim=2)
+    x, y = RDSymbol("x", order=0, real=True), RDSymbol("y", order=0, real=True)
+    for basis in (RDCompositeBasis([spin]), RDCompositeBasis([spin, tau]), RDCompositeBasis([RDBasis("one", dim=1)])):
+        size = basis.dim
+        matrix = sp.Matrix(size, size, lambda i, j: x**i / (y + j) + sp.I * (i - j) * y)
+        assert sp.simplify(in_operators(matrix, basis) - basis.project(matrix)) == 0
+    # with functions of number operators, too
+    matrix = sp.Matrix([[1 / (x + N), 0], [N, x]])
+    basis = RDCompositeBasis([spin])
+    assert sp.expand(in_operators(matrix, basis) - basis.project(matrix)) == 0
 
 
 def test_results_are_converted_once() -> None:
