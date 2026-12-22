@@ -41,7 +41,7 @@ from __future__ import annotations
 
 # Standard library imports
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import copy
 from typing import Any, Literal, NoReturn, overload
 
@@ -72,6 +72,7 @@ from sympy import (
     exp,
     sin,
     sympify,
+    together,
 )
 from sympy import Matrix as sp_Matrix
 from sympy import Rational as sp_Rational
@@ -99,16 +100,15 @@ from sympt.classes import (
     hbar,
     t,
 )
+from sympt.fractions import cancel
 from sympt.logging_config import setup_logger
+from sympt.number_form import MODES, NumberGroup, from_number_form, number_symbol, to_number_form
+from sympt.shorten import NotShortened, current_shortener, shared_shortener
 from sympt.utils import (
     P,
     T,
-    apply_commutation_relations,
-    apply_substitutions,
-    commutator,
     count_bosonic_subspaces,
     extract_frequencies,
-    extract_ns,
     get_order,
     get_perturbative_expression,
     group_by_operators,
@@ -172,6 +172,71 @@ def raise_degenerate(i: Any, j: Any, Delta: np_ndarray) -> NoReturn:
         f"It is impossible to decouple the state with index {int(i)} from the state with index {int(j)} "
         f"(Delta {Delta}) because they are degenerate (see H0)."
     )
+
+
+class Converted(Mapping[int, Expression]):
+    """
+    The orders of a result in the usual form, translated from the number form when they are read: a result that is
+    already cached in the form asked for needs none of them.
+    """
+
+    def __init__(self, orders: Mapping[int, Expression], extract_ns: bool) -> None:
+        self.orders = orders
+        self.extract_ns = extract_ns
+
+    def __getitem__(self, order: int) -> Expression:
+        return from_number_form(self.orders[order], self.extract_ns)
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self.orders)
+
+    def __len__(self) -> int:
+        return len(self.orders)
+
+
+def value_at(element: Expr, occupations: Mapping[Any, Any]) -> Expr:
+    """
+    Evaluates a function of number operators for given numbers of bosons.
+
+    Parameters
+    ----------
+    element : Expr
+        The function, with symbols for the number operators.
+    occupations : dict
+        The number of bosons for each symbol.
+
+    Returns
+    -------
+    Expr
+        The value. It is infinite only if the function is: a term such as ``N * (1 / N)`` is reduced first.
+    """
+    value = element.xreplace(occupations)
+    if value.has(S.ComplexInfinity, S.NaN):
+        value = together(element).cancel().xreplace(occupations)
+    return value
+
+
+def terms_of(element: Expr) -> Sequence[Any]:
+    """
+    Returns the terms of a matrix element when it is multiplied out.
+
+    Unlike ``element.expand()`` it leaves the denominators as they are, which would get the exponentials of the
+    numerators multiplied in.
+
+    Parameters
+    ----------
+    element : Expr
+        The element, with symbols for number operators.
+
+    Returns
+    -------
+    sequence of Expr
+        Terms that add up to the element.
+    """
+    try:
+        return current_shortener().terms(element)
+    except NotShortened:
+        return sp_Add.make_args(element.expand())
 
 
 def is_hidden_zero(element: Expr) -> bool:
@@ -251,7 +316,7 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
             # a copy: W_delta's arrays are cached, and the 1s only go where nothing is eliminated
             D = D.copy()
             D[D == 0] = 1
-            Eta = Eta + MulGroup(sp_elementwise(sp_Matrix(1 / D), P_mat), mul_group.inf, mul_group.delta, mul_group.Ns)
+            Eta = Eta + mul_group.with_fn(sp_elementwise(sp_Matrix(1 / D), P_mat))
             continue
 
         Eta_mat = sp_zeros(*P_mat.shape)
@@ -259,29 +324,24 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
         for i, j in zip(*P_mat_non_zeros):
             if i == j and not np_any(Delta):
                 raise ValueError("It is not possible to eliminate diagonal elements.")
-            corrected_eta = 0
+            # the terms with the same frequency have the same energy denominator
+            frequencies: dict[Any, list[Any]] = {}
+            for term in terms_of(P_mat[i, j]):
+                frequencies.setdefault(extract_frequencies(term), []).append(term)
+            eliminated = []
             degenerate = S.Zero  # the terms that can't be eliminated: they have to add up to 0
-            for term in P_mat[i, j].expand().as_ordered_terms():
-                if not term.has(t):
-                    if D[i, j] == 0:
-                        degenerate += term
-                        continue
-                    corrected_eta += term / D[i, j]
-                    continue
-
-                freq_term = (
-                    extract_frequencies(term) * (-I * hbar)
-                ).cancel()  # We assume that the argument for the exponential is in the form of exp(i/hbar Energy t)
-                denominator = D[i, j] + freq_term
+            for frequency, terms in frequencies.items():
+                # We assume that the argument for the exponential is in the form of exp(i/hbar Energy t)
+                denominator = D[i, j] + (frequency * (-I * hbar)).cancel() if frequency != 0 else D[i, j]
                 if denominator == 0:
-                    degenerate += term
+                    degenerate += sp_Add(*terms)
                     continue
-                corrected_eta += term / denominator
+                eliminated.append(sp_Add(*terms) / denominator)
             if degenerate != 0 and not is_hidden_zero(degenerate):
                 raise_degenerate(i, j, Delta)
-            Eta_mat[i, j] = corrected_eta
+            Eta_mat[i, j] = sp_Add(*eliminated)
 
-        Eta = Eta + MulGroup(Eta_mat, mul_group.inf, mul_group.delta, mul_group.Ns)
+        Eta = Eta + mul_group.with_fn(Eta_mat)
 
     return Eta
 
@@ -456,25 +516,12 @@ def w_uv_delta(H0_expr: Expression, uu: int, vv: int, Delta: np_ndarray) -> Expr
         the second one shifted by Delta.
     """
     E = S.Zero
-    for mul_group in H0_expr.expr:
-        Ns = np_vectorize(sp_simplify)(mul_group.inf)
-        # integer exponents: a float array made every exponent a Float (N**1.0) that nsimplify then had to undo
-        js = np_zeros(Ns.shape, dtype=object)
-
-        for eta, n in enumerate(Ns):
-            if n != 1:
-                js[eta] = 1
-            if not isinstance(n, Pow):
-                continue
-            Ns[eta] = n.base
-            js[eta] = n.exp
-
-        Epsilon_j = mul_group.fn
-        E_mu = Epsilon_j[uu, uu]
-        E_nu = Epsilon_j[vv, vv]
-        E += exact(E_mu * Mul(*(Ns**js)).simplify() - E_nu * Mul(*((Ns - Delta) ** js)).simplify())
-
-    return E.expand().simplify()
+    H0 = to_number_form(H0_expr)
+    for group in H0.expr:
+        E += exact(group.fn[uu, uu] - group.shifted([-int(d) for d in Delta])[vv, vv])
+    operators = {n: Dagger(MODES[n]) * MODES[n] for group in H0.expr for n in group.Ns}
+    result = E.expand().simplify()
+    return result if any(isinstance(group, NumberGroup) for group in H0_expr.expr) else result.xreplace(operators)
 
 
 def get_w_delta(H0_expr: Expression) -> memoized:
@@ -506,6 +553,11 @@ def get_w_delta(H0_expr: Expression) -> memoized:
         return res
 
     return memoized(w_delta)
+
+
+def merged_commutator(A: Expression, B: Expression) -> Expression:
+    """Returns [A, B] with its groups merged; only the sum of all terms of an order is shortened."""
+    return (A * B - B * A).simplify(shorten=False)
 
 
 def get_P_generator(
@@ -552,11 +604,11 @@ def get_P_generator(
             return Expression(), Expression()
         W_to_remove, W_to_keep = Ws_memory[j]
 
-        Wij_to_keep = commutator(Vs_memory.get(i, Expression()), W_to_remove) + commutator(
+        Wij_to_keep = merged_commutator(Vs_memory.get(i, Expression()), W_to_remove) + merged_commutator(
             Hs_memory.get(i, Expression()), W_to_keep
         )
 
-        Wij_to_remove = commutator(Vs_memory.get(i, Expression()), W_to_keep) + commutator(
+        Wij_to_remove = merged_commutator(Vs_memory.get(i, Expression()), W_to_keep) + merged_commutator(
             Hs_memory.get(i, Expression()), W_to_remove
         )
 
@@ -569,8 +621,8 @@ def get_P_generator(
         if i not in Hs_memory and i not in Vs_memory:
             return Expression(), Expression()
 
-        Eij_to_keep = commutator(Vs_memory.get(i, Expression()), Etas_memory[j])
-        Eij_to_remove = commutator(Hs_memory.get(i, Expression()), Etas_memory[j])
+        Eij_to_keep = merged_commutator(Vs_memory.get(i, Expression()), Etas_memory[j])
+        Eij_to_remove = merged_commutator(Hs_memory.get(i, Expression()), Etas_memory[j])
 
         return Eij_to_remove, Eij_to_keep
 
@@ -603,24 +655,21 @@ def get_P_generator(
 
     def P_uu_vv_delta(order: int) -> tuple[Expression, Expression]:
 
-        P_to_keep = Hs_memory.get(order, Expression())
-        P_to_remove = Vs_memory.get(order, Expression())
-
+        # what is subtracted from the Hamiltonian is added up first: every sign or factor in between would be multiplied
+        # into all the terms
+        E_to_remove, E_to_keep = Expression(), Expression()
         for i, j in T(order, 2):
             Eij_to_remove, Eij_to_keep = E(i, j)
+            E_to_remove, E_to_keep = E_to_remove + Eij_to_remove, E_to_keep + Eij_to_keep
 
-            P_to_remove = P_to_remove - Eij_to_remove
-            P_to_keep = P_to_keep - Eij_to_keep
+        WE_to_remove, WE_to_keep = Expression(), Expression()
+        for i, j, k in [*T(order, 3), *((i, 0, j) for i, j in T(order, 2))]:
+            WE_we_to_remove, WE_we_to_keep = WE_we(i, j, k)
+            WE_to_remove, WE_to_keep = WE_to_remove + WE_we_to_remove, WE_to_keep + WE_we_to_keep
 
-        for i, j, k in T(order, 3):
-            WE_we_ikl_to_remove, WE_we_ikl_to_keep = WE_we(i, j, k)
-            P_to_remove = P_to_remove - sp_Rational(1, 2) * WE_we_ikl_to_remove
-            P_to_keep = P_to_keep - sp_Rational(1, 2) * WE_we_ikl_to_keep
-
-        for i, j in T(order, 2):
-            WE_we_i_j_to_remove, WE_we_i_j_to_keep = WE_we(i, 0, j)
-            P_to_remove = P_to_remove - sp_Rational(1, 2) * WE_we_i_j_to_remove
-            P_to_keep = P_to_keep - sp_Rational(1, 2) * WE_we_i_j_to_keep
+        half = sp_Rational(1, 2)
+        P_to_remove = Vs_memory.get(order, Expression()) - (E_to_remove + WE_to_remove.simplify(shorten=False) * half)
+        P_to_keep = Hs_memory.get(order, Expression()) - (E_to_keep + WE_to_keep.simplify(shorten=False) * half)
 
         return P_to_remove, P_to_keep
 
@@ -808,6 +857,23 @@ class EffectiveFrame:
         if self.verbose:
             logger.info(message)
 
+    def __orders_of(self, expr: Expr | Matrix) -> dict[int, Expression]:
+        """
+        Splits an operator into its perturbative orders, in the form the solver works with (see `number_form`).
+
+        Parameters
+        ----------
+        expr : Expr or Matrix
+            The operator, written like the Hamiltonian.
+
+        Returns
+        -------
+        dict
+            The orders, {order: Expression}.
+        """
+        orders = get_perturbative_expression(expr, self.__structure, self.subspaces)
+        return {order: to_number_form(expression) for order, expression in orders.items()}
+
     def __check_solved(self) -> int:
         """
         Checks that there is a result to read.
@@ -955,7 +1021,7 @@ class EffectiveFrame:
             raise ValueError(f"The mask must be provided for the {method} method.")
 
         # Compute the perturbative expression for the Hamiltonian
-        Hs_total = get_perturbative_expression(self.__H_old, self.__structure, self.subspaces)
+        Hs_total = self.__orders_of(self.__H_old)
 
         # For each order, the parts of the Hamiltonian to remove (Vs) and to keep (Hs)
         self.__Vs = {}
@@ -966,7 +1032,7 @@ class EffectiveFrame:
             # Set the Hamiltonians to the perturbative expressions
             self.__Hs = Hs_total
             # Compute the perturbative expression for the perturbative interaction
-            self.__Vs = get_perturbative_expression(self.__V_old, self.__structure, self.subspaces)
+            self.__Vs = self.__orders_of(self.__V_old)
             tmp_H0_expr = self.__Hs.get(0)  # Expression of zeroth order hamiltonian
             if not tmp_H0_expr:  # check if Hamiltonian has zeroth order term
                 raise ValueError("The provided Hamiltonian contains no diagonal zeroth order term.")
@@ -1011,8 +1077,7 @@ class EffectiveFrame:
         if self.__Hs.get(0) is None:
             raise ValueError("The provided Hamiltonian contains no diagonal zeroth order term.")
 
-        # Apply the commutation relations to the zeroth-order Hamiltonian
-        H0_expr = apply_commutation_relations(self.__Hs[0] + Expression(), self.commutation_relations).simplify()
+        H0_expr = self.__Hs[0]
         if H0_expr.is_time_dependent:
             raise ValueError("The zeroth order of the Hamiltonian must be time-independent.")
         self.__do_time_dependent = any(
@@ -1066,10 +1131,6 @@ class EffectiveFrame:
             self.__Vs = {k: v.subs(self.symbol_values) for k, v in self.__Vs.items()}
 
             H0_expr = self.__Hs[0]
-
-        # Write the bosonic parts of the zeroth-order Hamiltonian with number operators
-        H0_expr, self.__ns = extract_ns(H0_expr, self.__structure)
-        H0_expr = H0_expr.simplify()
 
         # Per-order memories: U and U^dagger terms, W and Eta (and their time derivatives), P and the result
         self.__Up: dict[int, Any] = {0: Expression()}
@@ -1140,6 +1201,20 @@ class EffectiveFrame:
         # return the orders computed so far
         self.__solved = None
 
+        with shared_shortener():
+            self.__solve(max_order, method, mask)
+        self.__extract_ns = extract_ns
+        self.__solved = (method.upper(), max_order)
+
+        # results converted from an earlier solve (H, U and S, in every form) no longer apply
+        for name in list(vars(self)):
+            if CONVERTED_RESULT.match(name):
+                delattr(self, name)
+
+        return self
+
+    def __solve(self, max_order: int, method: Method, mask: Block | Blocks | None) -> None:
+        """Computes every order up to `max_order` (see `solve`)."""
         # Prepare the Hamiltonians and perturbative interactions
         H0_expr, B_P = self.__checks_and_prepare_solver(method, mask, max_order)
 
@@ -1185,9 +1260,7 @@ class EffectiveFrame:
 
                 self.__Ps[order] = (self.__Ps[order][0] + Q_order_to_remove, self.__Ps[order][1] + Q_order_to_keep)
 
-            self.__Ps[order] = [
-                apply_commutation_relations(P_t, self.commutation_relations).simplify() for P_t in self.__Ps[order]
-            ]
+            self.__Ps[order] = [P_t.simplify() for P_t in self.__Ps[order]]
 
             P_to_remove, P_to_keep = B_P(order)
             self.__Ps[order] = [P_to_remove, P_to_keep]
@@ -1197,9 +1270,7 @@ class EffectiveFrame:
                 P_to_remove,
                 correct_denominator=self.__do_time_dependent and not self.__is_frequency_perturbative,
             )
-            self.__Ws[order] = [
-                apply_commutation_relations(W_t, self.commutation_relations).simplify() for W_t in get_W(order)
-            ]
+            self.__Ws[order] = [W_t.simplify() for W_t in get_W(order)]
             W_to_remove, W_to_keep = self.__Ws[order]
             self.__Up[order] = W_to_remove + W_to_keep + self.__Etas[order]
             self.__Upc[order] = W_to_remove + W_to_keep - self.__Etas[order]
@@ -1214,21 +1285,6 @@ class EffectiveFrame:
                         self.__Ps[order][0] + I * hbar * self.__dtEtas.get(order, Expression()),
                         self.__Ps[order][1],
                     )
-
-        if extract_ns:
-            self.__Hs_final = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Hs_final.items()}
-            self.__Up = {k: (apply_substitutions(v, self.__ns)).simplify() for k, v in self.__Up.items()}
-
-        # Store the results
-        self.__has_mask = mask is not None
-        self.__solved = (method.upper(), max_order)
-
-        # results converted from an earlier solve (H, U and S, in every form) no longer apply
-        for name in list(vars(self)):
-            if CONVERTED_RESULT.match(name):
-                delattr(self, name)
-
-        return self
 
     def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
         """
@@ -1281,7 +1337,7 @@ class EffectiveFrame:
                     [
                         np_sum(
                             [
-                                v.cancel() * k
+                                cancel(v) * k
                                 for k, v in group_by_operators(self.__composite_basis.project(mul_group.fn)).items()
                             ]
                         )
@@ -1323,7 +1379,7 @@ class EffectiveFrame:
                     ):
                         O_dict_form[Mul(*mul_group.inf)] = np_sum(
                             [
-                                v.cancel() * k
+                                cancel(v) * k
                                 for k, v in group_by_operators(self.__composite_basis.project(mul_group.fn)).items()
                             ]
                         )
@@ -1496,6 +1552,7 @@ class EffectiveFrame:
         return_form = self.__return_form if return_form is None else return_form
         # Filter out entries with empty expressions.
         self.__Hs_final = {k: v for k, v in self.__Hs_final.items() if v.expr.shape[0] != 0}
+        usual_form = Converted(self.__Hs_final, self.__extract_ns)
 
         cache_attrs = {
             "operator": ("_EffectiveFrame__H_operator_form", "_EffectiveFrame__H_operator_form_corrections"),
@@ -1503,7 +1560,7 @@ class EffectiveFrame:
             "dict": ("_EffectiveFrame__H_dict_form", "_EffectiveFrame__H_dict_form_corrections"),
         }
         # The helper stores the final result in self.H and the corrections in self.H_corrections.
-        return self._convert_form(self.__Hs_final, return_form, cache_attrs, "H", "H_corrections")
+        return self._convert_form(usual_form, return_form, cache_attrs, "H", "H_corrections")
 
     @overload
     def get_U(self, return_form: None = None) -> Expr | ImmutableDenseMatrix: ...
@@ -1558,7 +1615,7 @@ class EffectiveFrame:
             "dict": ("_EffectiveFrame__U_dict_form", "_EffectiveFrame__U_dict_form_corrections"),
         }
         # The helper stores the final result in self.U and the corrections in self.U_corrections.
-        return self._convert_form(U, return_form, cache_attrs, "U", "U_corrections")
+        return self._convert_form(Converted(U, self.__extract_ns), return_form, cache_attrs, "U", "U_corrections")
 
     @overload
     def get_S(self, return_form: None = None, extract_ns: bool = False) -> Expr | ImmutableDenseMatrix: ...
@@ -1608,9 +1665,7 @@ class EffectiveFrame:
                     continue
                 self.__S[order] -= sp_Rational(1, sp_factorial(len(theta))) * np_prod([self.__S[k] for k in theta])
 
-            self.__S[order] = apply_commutation_relations(self.__S[order], self.commutation_relations).simplify()
-            if extract_ns:
-                self.__S[order] = apply_substitutions(self.__S[order], self.__ns).simplify()
+            self.__S[order] = self.__S[order].simplify()
 
         return_form = self.__return_form if return_form is None else return_form
 
@@ -1622,7 +1677,7 @@ class EffectiveFrame:
             "dict": (f"_EffectiveFrame__S_dict_form{ns}", f"_EffectiveFrame__S_dict_form{ns}_corrections"),
         }
         # The helper stores the final result in self.S and the corrections in self.S_corrections.
-        return self._convert_form(self.__S, return_form, cache_attrs, "S", "S_corrections")
+        return self._convert_form(Converted(self.__S, extract_ns), return_form, cache_attrs, "S", "S_corrections")
 
     @overload
     def project_bosons(
@@ -1692,7 +1747,7 @@ class EffectiveFrame:
         if order is not None and order not in range(solved_order + 1):
             raise ValueError(f"The Hamiltonian was solved up to order {solved_order}, not for order {order}.")
 
-        modes = {mode_of(N): N for N in self.__structure}
+        modes = {mode_of(N): number_symbol(N) for N in self.__structure}
         numbers = (
             {a: sympify(value) for a, value in n.items()} if isinstance(n, dict) else dict.fromkeys(modes, sympify(n))
         )
@@ -1702,27 +1757,22 @@ class EffectiveFrame:
             )
         if any(value.is_negative or value.is_integer is False for value in numbers.values()):
             raise ValueError(f"The number of bosons must be a non-negative integer, not {n}.")
-        occupations = {N: numbers[a] for a, N in modes.items()}
+        occupations = {symbol: numbers[a] for a, symbol in modes.items()}
 
         shape = self.__Hs_final[0].expr[0].fn.shape
-        # each order is one term without bosonic operators, converted on its own as in get_H (added up first, they
-        # would end up in one large fraction)
-        inf, delta = np_array([S.One] * max(len(modes), 1), dtype=object), np_zeros(max(len(modes), 1), dtype=int)
-        Ns = np_array(list(self.__structure), dtype=object)
         result = sp_zeros(*shape) if return_form == "matrix" and shape[0] > 1 else S.Zero
         for k, expression in self.__Hs_final.items():
             if order is not None and k != order:
                 continue
             fn = sp_zeros(*shape)
             for group in expression.expr:
-                weight = Mul(*[number_state_value(op, occupations[N]) for N, op in zip(group.Ns, group.inf)])
-                if weight == 0:  # also skips functions of N that are singular where their term vanishes
-                    continue
-                fn += weight * at_occupation(group.fn, occupations)
+                if not np_any(group.delta):  # the others change the number of bosons
+                    fn += group.fn.applyfunc(lambda element: value_at(element, occupations))
             if fn.has(S.ComplexInfinity, S.NaN):
                 raise ValueError(f"An energy denominator vanishes for {numbers}: the states are degenerate there.")
             if not fn.is_zero_matrix:
-                result += self.__prepare_result(Expression(np_array([MulGroup(fn, inf, delta, Ns)])), return_form)
+                # each order on its own, as in get_H (added up first, they would end up in one large fraction)
+                result += self.__prepare_result(Expression([MulGroup(fn)]), return_form)
         return result
 
     @overload
@@ -1811,7 +1861,7 @@ class EffectiveFrame:
 
         if self.__do_time_dependent:
             expr = drives_as_exponentials(expr)  # like U, so that they can cancel
-        Os = get_perturbative_expression(expr, self.__structure, self.subspaces)
+        Os = self.__orders_of(expr)
 
         H_rotated = {0: Os.get(0, Expression())}
 
@@ -1834,17 +1884,9 @@ class EffectiveFrame:
                     self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression())
                 )
 
-            if extract_ns:
-                H_rotated[order] = apply_substitutions(
-                    apply_commutation_relations(sum(H_rotated_order, Expression()), self.commutation_relations),
-                    self.__ns,
-                ).simplify()
-            else:
-                H_rotated[order] = apply_commutation_relations(
-                    sum(H_rotated_order, Expression()), self.commutation_relations
-                ).simplify()
+            H_rotated[order] = sum(H_rotated_order, Expression())
 
-        result = np_sum(list(H_rotated.values())).simplify()
+        result = from_number_form(sum(H_rotated.values(), Expression()).simplify(), extract_ns)
 
         if "dict" in form:
             extra = form.split("_")[1] if "_" in form else self.__return_form

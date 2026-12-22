@@ -205,7 +205,7 @@ def test_derivative_is_diff() -> None:
 def test_attributes_have_their_documented_types() -> None:
     # MulGroup kept lists as lists, the dimension was a sympy Integer, and no blocks gave a Blocks object
     group = MulGroup(Matrix([[1, 0], [0, 2]]), [1], [0])
-    assert isinstance(group.inf, ndarray) and isinstance(group.delta, ndarray)
+    assert all(isinstance(attribute, ndarray) for attribute in (group.inf, group.delta, group.Ns))
     assert type(RDCompositeBasis([RDBasis("s_types", 2), RDBasis("t_types", 3)]).dim) is int
     assert isinstance(Blocks().simplify_blocks(), ndarray)
 
