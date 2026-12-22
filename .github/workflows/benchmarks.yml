@@ -5,6 +5,11 @@ name: Benchmarks
 
 on:
   pull_request:
+    paths:  # what can change the speed
+    - "sympt/**"
+    - "benchmarks/**"
+    - "pyproject.toml"
+    - ".github/workflows/benchmarks.yml"
 
 permissions:
   contents: read
