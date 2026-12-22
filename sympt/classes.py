@@ -957,6 +957,7 @@ class MulGroup(Expr):
     """
 
     args: tuple[Any, ...]
+    is_number = False  # sympy would ask the matrix, which doesn't know (it broke f-strings)
     is_time_dependent: bool
     _fn_has_bosons: bool | None
 

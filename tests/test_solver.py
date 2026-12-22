@@ -294,6 +294,14 @@ def test_no_result_after_a_failed_solve(two_level: TwoLevel) -> None:
         frame.get_H()
 
 
+def test_mask_with_subspaces_for_a_hamiltonian_without(two_level: TwoLevel) -> None:
+    # failed with "'NoneType' object is not iterable"
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz.matrix + g * sx.matrix, verbose=False)
+    with pytest.raises(ValueError, match="must be defined on the Hamiltonian's subspaces"):
+        frame.solve(max_order=2, method="ACE", mask=Block(fin=sx))
+
+
 def test_ace_with_a_mask_built_from_a_matrix(rabi: Rabi) -> None:
     # the mask's subspaces used to be stored as RDBasis objects, so the solver's check always failed
     frame, omega, Omega, g, a, ad, sx, sz = rabi
