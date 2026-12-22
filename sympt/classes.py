@@ -43,7 +43,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import product
 from math import prod
 from types import SimpleNamespace
-from typing import Any, Literal, NoReturn, TypeVar, overload
+from typing import Any, Literal, NoReturn, overload
 
 from numpy import all as np_all
 from numpy import any as np_any
@@ -95,8 +95,6 @@ from sympy.physics.quantum.boson import BosonOp
 
 from sympt.compat import warn_renamed
 
-Subspace = TypeVar("Subspace", bound="RDBasis | str")
-
 # Names of the symbols defined at the end of this module: an `RDSymbol` with one of them would be a different
 # symbol with the same name, so it is refused unless `overwrite=True`.
 global_variables = ["hbar", "t"]
@@ -105,7 +103,7 @@ global_variables = ["hbar", "t"]
 @overload
 def as_subspaces(subspaces: None) -> None: ...
 @overload
-def as_subspaces(subspaces: Subspace | Sequence[Subspace]) -> list[Subspace]: ...
+def as_subspaces[Subspace: RDBasis | str](subspaces: Subspace | Sequence[Subspace]) -> list[Subspace]: ...
 def as_subspaces(subspaces: Any) -> list[Any] | None:
     """
     Returns the subspaces as a list: a single one doesn't need to be put in a list.
@@ -263,7 +261,7 @@ class Blocks:
             raise ValueError("Subspaces are different")
         subspaces = self.subspaces if self.subspaces is not None else other.subspaces
         if isinstance(other, Block):
-            return Blocks(np_append(self.expr, other), subspaces=subspaces)
+            return Blocks(np_append(self.expr, np_array([other], dtype=object)), subspaces=subspaces)
         return Blocks(np_concatenate([self.expr, other.expr]), subspaces=subspaces)
 
     def add_structure(self, structure: Mapping[Expr, int]) -> None:
@@ -758,8 +756,8 @@ class Expression:
         if isinstance(other, Expression):
             return Expression(np_concatenate([self.expr, other.expr]))
         if isinstance(other, MulGroup):
-            return Expression(np_append(self.expr, other))
-        if not np_any(other):
+            return Expression([*self.expr, other])
+        if not other:
             return self
         raise ValueError("Invalid type for addition.")
 

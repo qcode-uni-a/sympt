@@ -70,7 +70,7 @@ conda activate sympt
 pip install .
 ```
 
-SymPT depends on Python 3.11+ and the following libraries:
+SymPT depends on Python 3.12+ and the following libraries:
 - `sympy`: For symbolic computations.
 - `numpy`: For matrix operations.
 - `tqdm`, `colorama`, `ipython`: For progress bars, colored messages and display.

@@ -749,7 +749,7 @@ def get_block_mask(block_sizes: Sequence[int]) -> np_ndarray:
     return structure
 
 
-class memoized(object):
+class memoized:
     """
     A decorator class for memoization of function results to improve performance by caching outputs.
 

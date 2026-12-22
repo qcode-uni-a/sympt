@@ -52,7 +52,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import copy
-from typing import Any, Literal, NoReturn, TypeVar, overload
+from typing import Any, Literal, NoReturn, overload
 
 # Third-party imports
 from numpy import all as np_all
@@ -133,14 +133,12 @@ CONVERTED_RESULT = re.compile(r"^(_EffectiveFrame__[HUS]_(operator|matrix|dict)_
 
 # The forms of a result (see `EffectiveFrame.get_H`). The matrix form is typed as a matrix `| Any`: it is a scalar for a
 # 1x1 Hamiltonian without subspaces, which no one else should have to check for.
-DictForm = Literal["dict", "dict_operator", "dict_matrix"]
-ReturnForm = Literal["operator", "matrix", DictForm]
-Method = Literal["SW", "FD", "ACE", "sw", "fd", "ace"]
-
-Item = TypeVar("Item")
+type DictForm = Literal["dict", "dict_operator", "dict_matrix"]
+type ReturnForm = Literal["operator", "matrix"] | DictForm
+type Method = Literal["SW", "FD", "ACE", "sw", "fd", "ace"]
 
 
-def progress(items: Iterable[Item], desc: str, disable: bool = False) -> Iterable[Item]:
+def progress[Item](items: Iterable[Item], desc: str, disable: bool = False) -> Iterable[Item]:
     """
     Shows a progress bar for work that takes longer than a second, and removes it when done.
 
@@ -1769,14 +1767,14 @@ class EffectiveFrame:
 
             for i, j in list(T(order, 2)):
                 H_rotated_order.append(
-                    (self.__Up.get(i, Expression()) * Os.get(0, Expression()) * self.__Upc.get(j, Expression()))
+                    self.__Up.get(i, Expression()) * Os.get(0, Expression()) * self.__Upc.get(j, Expression())
                 )
-                H_rotated_order.append((self.__Up.get(i, Expression()) * Os.get(j, Expression())))
-                H_rotated_order.append((Os.get(i, Expression()) * self.__Upc[j]))
+                H_rotated_order.append(self.__Up.get(i, Expression()) * Os.get(j, Expression()))
+                H_rotated_order.append(Os.get(i, Expression()) * self.__Upc[j])
 
             for i, j, k in list(T(order, 3)):
                 H_rotated_order.append(
-                    (self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression()))
+                    self.__Up.get(i, Expression()) * Os.get(j, Expression()) * self.__Upc.get(k, Expression())
                 )
 
             if self.__do_time_dependent:
