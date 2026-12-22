@@ -36,10 +36,17 @@ V = g * sx * (a + Dagger(a))
 
 frame = EffectiveFrame(H, V, subspaces=[spin], verbose=False)
 frame.solve(max_order=2, method="SW")
+```
+
+In a notebook, a frame shows its result: the whole formula, and what each term does. The other parts open with a click, such as the couplings that were eliminated and their energy gaps.
+
+`get_H` returns the effective Hamiltonian as a sympy expression, to calculate with:
+
+```{code-cell} ipython3
 frame.get_H()
 ```
 
-`get_H` also returns matrices (`"matrix"`) and dictionaries with one entry for each product of bosonic operators (`"dict"`). After it, `frame.H_corrections` has each order on its own.
+It also returns matrices (`"matrix"`) and dictionaries with one entry for each product of bosonic operators (`"dict"`). After it, `frame.H_corrections` has each order on its own.
 
 ## Methods
 
