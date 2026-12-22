@@ -45,7 +45,7 @@ def test_multiplied_out_is_equal() -> None:
         expression = nested(rng.randint(1, 3), rng)
         shortener = Shortener()
         try:
-            result = shortener.expression(shortener.polynomial(expression))
+            result = shortener.expression(shortener.sum(shortener.commuting(expression)))
         except NotShortened:
             continue
         assert value(result) == pytest.approx(value(expression)), expression
@@ -59,6 +59,37 @@ def test_hidden_zeros_are_found() -> None:
     for _ in range(300):
         p, q, r = (nested(1, rng, parts) for _ in range(3))
         assert Shortener().shorten(p * (q + r) * q - p * q**2 - p * r * q) == 0
+
+
+@pytest.mark.parametrize(
+    "zero",
+    [
+        sp.sqrt(2) * (sp.sqrt(2) * x + y) - 2 * x - sp.sqrt(2) * y,
+        sp.I * (sp.I * x + y) + x - sp.I * y,
+        phase * (1 / phase + x) - 1 - x * phase,
+        sp.exp(2 * x + 2 * y) - sp.exp(x + y) * (sp.exp(x + y) + 1) + sp.exp(x + y),
+        sp.sqrt(x) * (sp.sqrt(x) + y) - x - y * sp.sqrt(x),
+        N * (M + x) - (M + x) * N,  # number operators commute
+        N * (N + 1) - N**2 - N,
+        (x + 1 / (w + N)) * M - x * M - M / (w + N),
+    ],
+    ids=str,
+)
+def test_rules_for_products(zero: sp.Expr) -> None:
+    assert zero != 0
+    assert Shortener().shorten(zero) == 0
+
+
+def test_number_operators_keep_their_order() -> None:
+    # a * Dagger(a) is N + 1, not N, and Dagger(a)**2 * a**2 is N (N - 1): left alone rather than mixed up
+    for operator in (a * Dagger(a), Dagger(a) ** 2 * a**2):
+        expression = operator * (x + y) - operator * x - operator * y + (x + y) ** 2 - x**2 - 2 * x * y - y**2
+        assert Shortener().shorten(expression) is expression
+
+
+def test_infinities_do_not_cancel() -> None:
+    expression = sp.Add(x * (sp.zoo + y), sp.Mul(-x, sp.zoo + y, evaluate=False), evaluate=False)
+    assert Shortener().shorten(expression) is expression
 
 
 def test_what_stays_as_it_is() -> None:

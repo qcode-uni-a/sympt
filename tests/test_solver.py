@@ -6,7 +6,7 @@ import pytest
 import sympy as sp
 
 from sympt import Block, BosonOp, Dagger, EffectiveFrame, RDBasis, RDOperator, RDSymbol, hbar, t
-from sympt.solver import Method, exact
+from sympt.solver import Method, exact, is_hidden_zero
 
 # what the fixtures of the same names return
 type TwoLevel = tuple[RDSymbol, RDSymbol, RDBasis, RDOperator, RDOperator]
@@ -181,6 +181,33 @@ def test_couplings_that_cancel_are_no_couplings() -> None:
         assert sp.simplify(sp.Matrix(H_eff)[:2, :2] - sp.diag(*shifts)) == sp.zeros(2)
 
 
+def test_couplings_that_cancel_in_a_driven_system() -> None:
+    # the same with a drive of zeroth-order frequency, where the frequencies are part of the energy denominators: the static
+    # part of the second-order coupling between states 0 and 1 is 0
+    x, y, z = (RDSymbol(name, order=1, real=True) for name in "xyz")
+    w, nu = RDSymbol("w", order=0, positive=True), RDSymbol("nu", order=0, positive=True)
+    H = sp.zeros(5)
+    H[:2, 2:] = sp.cos(nu * t) * sp.Matrix([[x, x, -x], [y, z, y + z]])
+    H = H + H.T + sp.diag(0, 0, w, w, w)
+    mask = Block(fin=np.array([[int(i < 2 and j > i) for j in range(5)] for i in range(5)]))
+    H_eff = EffectiveFrame(H, verbose=False).solve(max_order=2, method="ACE", mask=mask).get_H("matrix")
+    assert sp.simplify(H_eff[0, 1]) == sp.simplify(H_eff[1, 0]) == 0
+    # with couplings that don't cancel, the states are degenerate
+    H[0, 4] = H[4, 0] = x * sp.cos(nu * t)
+    with pytest.raises(ValueError, match="index 0 from the state with index 1.*degenerate"):
+        EffectiveFrame(H, verbose=False).solve(max_order=2, method="ACE", mask=mask)
+
+
+def test_hidden_zeros() -> None:
+    w, u, g = (RDSymbol(name, order=0, positive=True) for name in ("w", "u", "g"))
+    N = Dagger(BosonOp("a")) * BosonOp("a")
+    assert is_hidden_zero(w / (w - u) - u / (w - u) - 1)
+    assert is_hidden_zero((w + N) * (g / (w + N) + 1) - g - w - N)
+    assert is_hidden_zero(sp.exp(w + u) * sp.exp(-w - u) - 1)
+    assert not is_hidden_zero(w / (w - u) - u / (w - u))
+    assert not is_hidden_zero(g * N)
+
+
 def test_results_are_short() -> None:
     # a time-dependent fourth order used to have thousands of operations, for a few terms that don't cancel
     w0, w = RDSymbol("w0", order=0, positive=True), RDSymbol("w", order=1, positive=True)
@@ -265,6 +292,14 @@ def test_no_result_after_a_failed_solve(two_level: TwoLevel) -> None:
         frame.solve(max_order=2, method="ACE")
     with pytest.raises(AttributeError, match="has not been solved"):
         frame.get_H()
+
+
+def test_mask_with_subspaces_for_a_hamiltonian_without(two_level: TwoLevel) -> None:
+    # failed with "'NoneType' object is not iterable"
+    Omega, g, Spin, sx, sz = two_level
+    frame = EffectiveFrame(Omega / 2 * sz.matrix + g * sx.matrix, verbose=False)
+    with pytest.raises(ValueError, match="must be defined on the Hamiltonian's subspaces"):
+        frame.solve(max_order=2, method="ACE", mask=Block(fin=sx))
 
 
 def test_ace_with_a_mask_built_from_a_matrix(rabi: Rabi) -> None:

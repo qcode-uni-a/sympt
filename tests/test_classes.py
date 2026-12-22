@@ -4,10 +4,24 @@ import pickle
 import pytest
 from numpy import all as np_all
 from numpy import array as np_array
+from numpy import ndarray
 from sympy import Expr, I, Matrix, Rational, cos, exp, kronecker_product, sin, sqrt, symbols
 from sympy import zeros as sp_zeros
 
-from sympt import Block, BosonOp, Dagger, Expression, MulGroup, RDBasis, RDCompositeBasis, RDSymbol, group_by_order, t
+from sympt import (
+    Block,
+    Blocks,
+    BosonOp,
+    Dagger,
+    Expression,
+    MulGroup,
+    RDBasis,
+    RDCompositeBasis,
+    RDSymbol,
+    get_perturbative_expression,
+    group_by_order,
+    t,
+)
 from sympt.classes import derivative, substitute
 
 
@@ -184,6 +198,23 @@ def test_derivative_is_diff() -> None:
     fn = Matrix([[drive, nested], [x**2 + w, t * cos(w * t) + sqrt(2 + sin(t)) + t**2]])
     assert derivative(fn, t) == fn.diff(t)
     assert derivative(fn, x) == fn.diff(x)
+
+
+def test_attributes_have_their_documented_types() -> None:
+    # MulGroup kept lists as lists, the dimension was a sympy Integer, and no blocks gave a Blocks object
+    group = MulGroup(Matrix([[1, 0], [0, 2]]), [1], [0])
+    assert isinstance(group.inf, ndarray) and isinstance(group.delta, ndarray)
+    assert type(RDCompositeBasis([RDBasis("s_types", 2), RDBasis("t_types", 3)]).dim) is int
+    assert isinstance(Blocks().simplify_blocks(), ndarray)
+
+
+def test_terms_of_an_order_are_merged() -> None:
+    # they are merged once per order, not after every term
+    g, x, y = RDSymbol("g_terms", order=1), RDSymbol("x_terms", order=0), RDSymbol("y_terms", order=0)
+    H = Matrix([[x + y, g * x + g * y + g**2], [g * x, x * y + g**2]])
+    orders = get_perturbative_expression(H, {})
+    assert {order: len(expression.expr) for order, expression in orders.items()} == {0: 1, 1: 1, 2: 1}
+    assert sum((expression.expr[0].fn for expression in orders.values()), sp_zeros(2)) == H
 
 
 def test_simplify_adds_up_equal_groups() -> None:
