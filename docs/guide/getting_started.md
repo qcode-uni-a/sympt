@@ -76,6 +76,8 @@ double_dot.energy({position: 0}, order=0)
 
 This always works for two states, also for each of several subspaces, and for more states if their energies are numbers or at most square roots.
 
+**See also:** [](../examples/C6_Flopping_mode_spin_qubit.ipynb) derives the coupling of a spin in a double quantum dot to a resonator, and of two spins with each other.
+
 ## Methods
 
 | `method` | What it eliminates |

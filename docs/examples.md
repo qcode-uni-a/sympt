@@ -27,6 +27,7 @@ examples/C2_Quantum_rabi_TD
 examples/C3_EDSR
 examples/C4_ParametricLightInteraction
 examples/C5_EDSR_Crosstalk
+examples/C6_Flopping_mode_spin_qubit
 ```
 
 ```{toctree}
