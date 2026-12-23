@@ -45,6 +45,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import copy
 from typing import Any, Literal, NoReturn, overload
 
+from IPython.display import display
+
 # Third-party imports
 from numpy import all as np_all
 from numpy import any as np_any
@@ -119,7 +121,7 @@ from sympt.display import (
     terms_table,
     whole_formula,
 )
-from sympt.explain import Explanation, Paths, explanation
+from sympt.explain import Paths, explanation
 from sympt.fractions import cancel
 from sympt.input_checks import (
     check_hermitian,
@@ -138,10 +140,11 @@ from sympt.number_form import (
     to_number_form,
     value_at,
 )
-from sympt.numerical import largest_errors, matrix_function, numerical_matrix
+from sympt.numerical import largest_errors, matrix_function, numerical_function
 from sympt.plots import FramePlots
 from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
+from sympt.sliders import has_ranges, with_sliders
 from sympt.utils import (
     P,
     T,
@@ -1391,6 +1394,9 @@ class EffectiveFrame:
             forget_parts()
         self.__extract_ns = extract_ns
         self.__solved = (method.upper(), max_order)
+        self.__functions: tuple[Any, list[Callable]] | None = (
+            None  # the last ones of `_matrices`, and what they are for
+        )
 
         # results converted from an earlier solve (H, U and S, in every form) no longer apply
         for name in list(vars(self)):
@@ -1938,14 +1944,21 @@ class EffectiveFrame:
         which is enough to find the exact state that belongs to an effective one. And what their states are: the
         dimensions of the finite subspaces, and the number of states of each mode.
 
-        One of the values may be an array: then each of them has a matrix, in the last two dimensions.
+        One of the values may be an array: then each of them has a matrix, in the last two dimensions. Values that are
+        arrays, also those without dimensions, can change without compiling the functions again.
         """
         self.__check_solved()
         numbers = self.__numbers_of_states(bosons)
-        full = numerical_matrix(sum([*self.__Hs.values(), *self.__Vs.values()], Expression()), values, numbers)
-        orders = [numerical_matrix(expression, values, numbers) for expression in self.__Hs_final.values()]
+        arrays = {symbol: value for symbol, value in (values or {}).items() if isinstance(value, np_ndarray)}
+        fixed = {symbol: value for symbol, value in (values or {}).items() if symbol not in arrays}
+        key = self.__solved, fixed, list(arrays), numbers
+        if self.__functions is None or self.__functions[0] != key:
+            H = sum([*self.__Hs.values(), *self.__Vs.values()], Expression())
+            operators = [H, self.__Up.get(1, Expression()), *self.__Hs_final.values()]
+            functions = [numerical_function(operator, fixed, list(arrays), numbers) for operator in operators]
+            self.__functions = key, functions
+        full, first_order, *orders = [function(*arrays.values()) for function in self.__functions[1]]
         dims = [subspace.dim for subspace in self.subspaces or []] or [self.__Hs_final[0].expr[0].fn.rows]
-        first_order = numerical_matrix(self.__Up.get(1, Expression()), values, numbers)
         U = np_eye(full.shape[-1]) + np_nan_to_num(first_order, posinf=0, neginf=0)
         return full, orders, U, dims, numbers
 
@@ -2073,7 +2086,7 @@ class EffectiveFrame:
         y: BosonOp | RDBasis | None = None,
         values: Mapping[Any, Any] | None = None,
         order: int | None = None,
-    ) -> Explanation:
+    ) -> Any:
         """
         Shows where an energy or an interaction comes from: the virtual transitions that contribute to it.
 
@@ -2088,14 +2101,15 @@ class EffectiveFrame:
             ``frame.explain({a: 1})``.
         values : dict, optional
             ``{omega: 5, g: 0.1}``: with a value for each symbol, the contributions are numbers, sorted by size. `hbar`
-            is 1 unless it is one of them.
+            is 1 unless it is one of them. A range, such as ``g: (0, 0.1)``, gives a slider in a notebook.
         order : int, optional
             Only this perturbative order (default is None: all orders).
 
         Returns
         -------
         Explanation
-            The contributions, which a notebook shows as a table; ``explain(...).contributions`` is the list of them.
+            The contributions, which a notebook shows as a table; ``explain(...).contributions`` is the list of them. With
+            sliders, a widget.
 
         Raises
         ------
@@ -2116,6 +2130,8 @@ class EffectiveFrame:
         solved_order = self.__check_solved()
         if self.__do_time_dependent:
             raise ValueError("`explain` can't explain driven Hamiltonians yet.")
+        if values and has_ranges(values):
+            return with_sliders(lambda chosen: display(self.explain(x, y, chosen, order)), values)
         states: list[tuple[Any, int]]
         if y is None:
             if isinstance(x, (BosonOp, RDBasis)):
@@ -2143,7 +2159,10 @@ class EffectiveFrame:
             return f"|{(',' if max(numbers) > 9 else '').join(map(str, numbers))}⟩"
 
         couplings = {k: self.__Hs.get(k, Expression()) + self.__Vs.get(k, Expression()) for k in range(1, orders.stop)}
-        numbers = {symbol: sympify(value) for symbol, value in ({hbar: 1, **values} if values else {}).items()}
+        numbers = {
+            symbol: sympify(float(value)) if isinstance(value, np_ndarray) else sympify(value)
+            for symbol, value in ({hbar: 1, **values} if values else {}).items()
+        }
         return explanation(Paths(self.__Hs[0], couplings), starts, orders, numbers, name, labels)
 
     @overload

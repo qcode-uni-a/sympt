@@ -41,6 +41,14 @@ def test_matrix(rabi: EffectiveFrame) -> None:
     assert before.images[0].get_clim() == after.images[0].get_clim()
 
 
+def test_matrix_at_a_resonance(rabi: EffectiveFrame) -> None:
+    before, after = rabi.plot.matrix({**VALUES, W: 1}, bosons=3)
+    before.figure.canvas.draw()
+    infinite = np.ma.filled(after.images[0].get_array(), 0) > after.images[0].get_clim()[1]
+    # (0, 0) and (1, 1) have the same energy, but not the lowest state (1, 0)
+    assert infinite[0, 0] and infinite[4, 4] and not infinite[3, 3]
+
+
 def test_own_axes_large_matrices_and_values_of_symbols(rabi: EffectiveFrame) -> None:
     _, axes = plt.subplots(1, 2)
     assert rabi.plot.matrix(VALUES, bosons=20, axes=axes) is axes
