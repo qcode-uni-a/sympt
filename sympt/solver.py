@@ -107,6 +107,7 @@ from sympt.classes import (
     hbar,
     t,
 )
+from sympt.design import MANY, TOO_STRONG, Design, Solution, solutions_of
 from sympt.display import (
     Term,
     couplings_table,
@@ -141,7 +142,7 @@ from sympt.number_form import (
     to_number_form,
     value_at,
 )
-from sympt.numerical import largest_errors, matrix_function, numerical_function
+from sympt.numerical import largest_errors, matrix_function, numerical_function, strongest_mixing
 from sympt.plots import FramePlots
 from sympt.shared_parts import forget_parts
 from sympt.shorten import NotShortened, current_shortener, shared_shortener
@@ -1944,6 +1945,76 @@ class EffectiveFrame:
                 "are too strong or close to a resonance."
             )
         return dict(enumerate(errors))
+
+    def design(
+        self,
+        targets: Mapping[Expr, float],
+        vary: Mapping[Any, tuple[float, float]],
+        fixed: Mapping[Any, Any] | None = None,
+        bosons: int | Mapping[BosonOp, int] = 5,
+    ) -> Design:
+        """
+        Finds the parameters that give the effective Hamiltonian its wanted properties.
+
+        Parameters
+        ----------
+        targets : dict
+            ``{formula: value}``: what the results should be. A formula is anything that can be calculated from the
+            results, such as ``frame.interaction(a, b)`` or a derivative of it.
+        vary : dict
+            ``{omega_c: (5.5, 8)}``: the parameters to find, with the range of each.
+        fixed : dict, optional
+            ``{omega: 5, g: 0.1}``: a value for each of the other symbols.
+        bosons : int or dict, optional
+            The number of states of every mode for the comparison with exact energies, or ``{a: 10, b: 5}`` (default is
+            5).
+
+        Returns
+        -------
+        Design
+            Up to six solutions, with the least sensitive one first: ``design[0].values`` are its parameters. Each says
+            how much the targets change if a parameter is off by one percent, and how large the errors of the energies are.
+
+            Solutions are left out if a coupling is more than 0.2 times the energy gap between its states. If there are more
+            parameters than targets, the solutions are lines or areas, and some points of them are returned.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            If the Hamiltonian is driven, which isn't supported, if a symbol has neither a value nor a range, or if a
+            target contains operators.
+
+        Examples
+        --------
+        >>> ZZ = frame.interaction(a, b)
+        >>> frame.design({ZZ: 0}, vary={omega_c: (5.5, 8)}, fixed={omega_1: 5, omega_2: 5.1, alpha: 0.25, g: 0.1})
+        """
+        if self._is_driven:
+            raise ValueError("`design` can't be used for driven Hamiltonians yet.")
+        targets = {sympify(target): float(value) for target, value in targets.items()}
+        ranges = {symbol: (float(low), float(high)) for symbol, (low, high) in self._values(vary).items()}
+        known = {hbar: 1.0, **{symbol: float(value) for symbol, value in self._values(fixed).items()}}
+        if any(not target.is_commutative for target in targets):
+            raise ValueError("The targets must be formulas without operators, such as `frame.interaction(a, b)`.")
+        used = self._symbols.union(*[target.free_symbols for target in targets])
+        if missing := used - {*ranges, *known}:
+            raise ValueError(f"These symbols need a value or a range: {', '.join(sorted(map(str, missing)))}.")
+        known = {symbol: value for symbol, value in known.items() if symbol in used and symbol not in ranges}
+
+        solutions, left_out = [], 0
+        for values, sensitivity in solutions_of(targets, ranges, known):
+            full, orders, U, _, numbers = self._matrices(values, bosons)
+            effective = sum(orders)
+            if strongest_mixing(full, effective, orders[0], numbers) > TOO_STRONG:
+                left_out += 1
+                continue
+            errors, _ = largest_errors(full, [effective], U, numbers)
+            solutions.append(Solution(values, sensitivity, errors[0]))
+            if len(solutions) == MANY:
+                break
+        return Design(solutions, targets, list(ranges), left_out)
 
     @property
     def plot(self) -> FramePlots:

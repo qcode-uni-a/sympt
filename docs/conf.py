@@ -53,6 +53,7 @@ EXAMPLES = {
     "I1_Transmon_resonator": "Transmon and resonator",
     "I2_HO_with_quartic_perturbation": "Oscillator with a quartic perturbation",
     "I3_ZZ_interaction_from_formula_to_numbers": "ZZ interaction of two transmons: from the formula to numbers",
+    "D1_Tunable_coupler": "Tunable coupler: from the design to a tuned chip",
     "C1_Quantum_rabi_model": "Quantum Rabi model",
     "C2_Quantum_rabi_TD": "Driven quantum Rabi model",
     "C3_EDSR": "Electric dipole spin resonance",

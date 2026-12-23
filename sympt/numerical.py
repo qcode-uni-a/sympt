@@ -102,6 +102,22 @@ def numerical_function(
     return matrix_function(Expression(groups), args, bosons, "numpy") if groups else lambda *_: 0
 
 
+def strongest_mixing(full: Any, effective: Any, H0: Any, bosons: Sequence[int]) -> Any:
+    """
+    Returns the largest eliminated coupling divided by the energy gap between its states, for those with few bosons.
+
+    The matrices can have more dimensions in front, for several parameters.
+    """
+    few = np.tile([sum(state) <= 2 for state in np.ndindex(*bosons)], full.shape[-1] // prod(bosons))
+    full, effective, H0 = (np.broadcast_to(M, full.shape)[..., few, :][..., few] for M in (full, effective, H0))
+    energies = np.diagonal(H0, axis1=-2, axis2=-1).real
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mixing = abs(full - effective) / abs(energies[..., :, None] - energies[..., None, :])
+    mixing[..., np.eye(few.sum(), dtype=bool)] = 0
+    # 0 / 0: states with the same energy that aren't coupled
+    return np.nan_to_num(mixing, nan=0, posinf=inf).max(axis=(-2, -1))
+
+
 def largest_errors(full: Any, effective: Sequence[Any], U: Any, bosons: Sequence[int]) -> tuple[list[float], float]:
     """
     Compares the energies of effective Hamiltonians with the exact ones, for the states with few bosons.

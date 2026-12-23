@@ -14,6 +14,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
 - [how accurate the result is](#how-accurate-is-it),
 - plots: [what was eliminated](#before-and-after), [the levels and their shifts](#levels), and [energies against a parameter](#where-it-holds), also with [sliders](#sliders),
+- [the parameters for a wanted result](#design),
 - [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
 
 The example is a pair of coupled transmons:
@@ -187,6 +188,24 @@ zz = E[:, 4] - E[:, 3] - E[:, 1] + E[:, 0]
 ```
 
 All symbols without a value have to be arguments, and for a driven system the time `t` too. `hbar` is 1 unless it is an argument.
+
+(design)=
+## Backwards: which parameters do I need?
+
+`design` finds the parameters for a wanted result. The targets are formulas, `vary` has the parameters to find with their ranges, and `fixed` the others. Which coupling gives a ZZ interaction of 1 MHz?
+
+```{code-cell} ipython3
+ZZ = frame.interaction(a, b)
+frame.design({ZZ: -0.001}, vary={g: (0, 0.05)}, fixed={omega_1: 4.4, omega_2: 5.0, alpha: 0.25})
+```
+
+The least sensitive solution is first. *If all are 1 % off* says how much the target changes with small errors of all parameters, and which one matters most. The last column has the largest error of an energy, compared with a numerical diagonalization. Solutions close to a resonance are left out.
+
+- `design[0].values` can be used in all other functions, such as `frame.explain(a, b, design[0].values)`.
+- With several targets, all of them are reached at the same time.
+- A derivative can be a target too: with `ZZ.diff(omega_1)` it finds where ZZ doesn't depend on $\omega_1$.
+
+**See also:** [](../examples/D1_Tunable_coupler.ipynb) designs a chip without ZZ interaction, and tunes it when it comes back from fabrication with other parameters.
 
 ## Observables
 
