@@ -1936,6 +1936,13 @@ class EffectiveFrame:
         self.__check_solved()
         return self.__do_time_dependent
 
+    @property
+    def _symbols(self) -> set[Any]:
+        """The symbols that need a value for a numerical result."""
+        self.__check_solved()
+        parts = [*self.__Hs.values(), *self.__Vs.values()]
+        return {x for part in parts for group in part.expr for x in group.fn.free_symbols} - {hbar, *MODES}
+
     def _matrices(
         self, values: Mapping[Any, Any] | None, bosons: int | Mapping[BosonOp, int]
     ) -> tuple[Any, list[Any], Any, list[int], list[int]]:

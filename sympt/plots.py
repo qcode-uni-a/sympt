@@ -11,7 +11,7 @@ from sympy import latex
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.input_checks import STRONG
-from sympt.sliders import has_ranges, with_sliders
+from sympt.sliders import default_range, has_ranges, with_ranges, with_sliders
 
 if TYPE_CHECKING:
     from sympt.solver import EffectiveFrame
@@ -51,8 +51,8 @@ class FramePlots:
     """
     The plots of a frame: ``frame.plot.matrix(...)``. Each returns the matplotlib axes, to change them or to save them.
 
-    If one of the values is a range, such as ``g: (0, 0.1)``, a notebook shows a slider for it. Then the plot returns a
-    widget, and always draws in a figure of its own.
+    If one of the values is a range, such as ``g: (0, 0.1)``, a notebook shows a slider for it, and also for symbols
+    without a value. Then the plot returns a widget, and always draws in a figure of its own.
     """
 
     def __init__(self, frame: EffectiveFrame) -> None:
@@ -94,15 +94,16 @@ class FramePlots:
         ValueError
             If a symbol has no value, or `bosons` lacks a mode.
         """
-        if values and has_ranges(values):
-            return with_sliders(lambda chosen: show(self.matrix(chosen, bosons)[0].figure), values)
+        values, starts = with_ranges(self._frame, values, bosons)
+        if has_ranges(values):
+            return with_sliders(lambda chosen: show(self.matrix(chosen, bosons)[0].figure), values, starts)
         full, orders, _, dims, numbers = self._frame._matrices(values, bosons)
         return before_and_after(full, sum(orders), names_of_states(dims, numbers), axes)
 
     def energies(
         self,
         symbol: Any,
-        grid: Any,
+        grid: Any = None,
         values: Mapping[Any, Any] | None = None,
         states: Sequence[Mapping[Any, int] | int] | None = None,
         shifts: bool = False,
@@ -118,8 +119,8 @@ class FramePlots:
         ----------
         symbol : Symbol
             The parameter.
-        grid : array_like
-            Its values.
+        grid : array_like, optional
+            Its values (default is None: a range that fits to the other values).
         values : dict, optional
             ``{omega: 5, g: 0.1}``: a value for each other symbol that has none yet, or a range for a slider.
         states : list, optional
@@ -149,12 +150,15 @@ class FramePlots:
         frame, plt = self._frame, pyplot()
         if frame._is_driven:
             raise ValueError("`energies` can't draw driven Hamiltonians yet.")
-        if values and has_ranges(values):
-            return with_sliders(
-                lambda chosen: show(self.energies(symbol, grid, chosen, states, shifts, bosons).figure), values
-            )
+        if grid is None:
+            grid = np.linspace(*default_range(symbol, {**(frame.symbol_values or {}), **(values or {})}), 200)
         grid = np.asarray(grid, dtype=float)
-        full, orders, U, dims, numbers = frame._matrices({**(values or {}), symbol: grid}, bosons)
+        values, starts = with_ranges(frame, values, bosons, {symbol: grid})
+        if has_ranges(values):
+            return with_sliders(
+                lambda chosen: show(self.energies(symbol, grid, chosen, states, shifts, bosons).figure), values, starts
+            )
+        full, orders, U, dims, numbers = frame._matrices({**values, symbol: grid}, bosons)
         shape = (len(grid), full.shape[-1], full.shape[-1])
         full, effective, U, H0 = (np.broadcast_to(matrix, shape) for matrix in (full, sum(orders), U, orders[0]))
         if states is None:
@@ -237,8 +241,9 @@ class FramePlots:
         frame, plt = self._frame, pyplot()
         if frame._is_driven:
             raise ValueError("`levels` can't draw driven Hamiltonians yet.")
-        if values and has_ranges(values):
-            return with_sliders(lambda chosen: show(self.levels(chosen, states, bosons)[0].figure), values)
+        values, starts = with_ranges(frame, values, bosons)
+        if has_ranges(values):
+            return with_sliders(lambda chosen: show(self.levels(chosen, states, bosons)[0].figure), values, starts)
         full, orders, U, dims, numbers = frame._matrices(values, bosons)
         effective, energies = sum(orders), np.diag(orders[0]).real
         if states is None:

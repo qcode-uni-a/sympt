@@ -1,6 +1,7 @@
 """A range as a value gives a slider in a notebook."""
 
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -51,6 +52,23 @@ def test_plots(frame: EffectiveFrame, shown: list[Any], monkeypatch: pytest.Monk
     frame.plot.matrix(VALUES, bosons=3)
     frame.plot.energies(w1, np.linspace(4, 4.5, 20), {w2: 5, g: (0, 0.1)})
     assert len(shown) == 5 and not plt.get_fignums()
+
+
+def test_symbols_without_values(frame: EffectiveFrame, shown: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="These symbols need a value: g, w1, w2"):
+        frame.plot.levels()  # not in a notebook
+    monkeypatch.setattr("sympt.sliders.get_ipython", lambda: SimpleNamespace(kernel=None))
+    first, second, third, _ = frame.plot.levels().children
+    assert [slider.description for slider in (first, second, third)] == ["$w_{1}$", "$w_{2}$", "$g$"]
+    assert (first.min, first.max, third.max, third.value) == (0, 2, pytest.approx(0.1), pytest.approx(0.05))
+    assert abs(first.value - second.value) > 0.5  # not at the resonance
+
+    # on the scale of the other values, whose sliders start in the middle
+    first, second, _ = frame.plot.matrix({w1: (4, 6), w2: 5}, bosons=3).children
+    assert first.value == 5 and second.max == pytest.approx(0.5)
+    _, second, _ = frame.plot.energies(w1).children
+    assert second.description == "$g$" and shown[-1].axes[0].get_xlim() == (0, 2)
+    assert len(shown) == 3
 
 
 def test_explain(frame: EffectiveFrame, shown: list[Any]) -> None:

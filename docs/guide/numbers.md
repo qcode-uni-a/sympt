@@ -141,7 +141,15 @@ By default it shows the states with up to one boson in each mode. Others are giv
 (sliders)=
 ## Sliders
 
-In a notebook, a range instead of a value gives a slider. This works for all plots and for `explain`:
+In a notebook, the plots have a slider for each symbol without a value. So you can look around before you have any numbers:
+
+```python
+frame.plot.levels()
+```
+
+The ranges fit to the values that you do give, and the sliders start away from resonances. With `{omega_2: 5.0}`, the other frequencies go up to 10 and `g` up to 0.5.
+
+Choose a range yourself by giving it instead of a value, also for `explain`:
 
 ```python
 values = {omega_2: 5.0, alpha: (0.15, 0.35), g: (0, 0.05)}
