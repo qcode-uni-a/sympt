@@ -5,7 +5,7 @@
 ```{eval-rst}
 .. currentmodule:: sympt
 .. autoclass:: EffectiveFrame
-   :members: solve, get_H, check, plot, energy, interaction, project_bosons, lambdify, rotate, get_U, get_S
+   :members: solve, get_H, check, plot, energy, interaction, explain, project_bosons, lambdify, rotate, get_U, get_S
 ```
 
 ## Plots
@@ -13,6 +13,14 @@
 ```{eval-rst}
 .. autoclass:: sympt.plots.FramePlots
    :members:
+```
+
+## Explanations
+
+```{eval-rst}
+.. autoclass:: sympt.explain.Explanation
+   :members: total
+.. autoclass:: sympt.explain.Contribution
 ```
 
 ## Symbols, operators and masks
