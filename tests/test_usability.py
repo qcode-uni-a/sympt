@@ -194,6 +194,9 @@ def test_results_as_attributes() -> None:
     # in the form requested last, also if it isn't worked out again
     matrix, operator = frame.get_H("matrix"), frame.get_H("operator")
     assert frame.H == operator and frame.get_H("matrix") == matrix == frame.H
+    assert isinstance(frame.H_corrections[2], sp.MatrixBase)
+    frame.get_H("operator")
+    assert isinstance(frame.H_corrections[2], sp.Expr)
 
 
 def test_values_by_name() -> None:
