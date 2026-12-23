@@ -40,6 +40,7 @@ See `dependencies` in pyproject.toml.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
 from itertools import product
 from math import prod
 from types import SimpleNamespace
@@ -49,13 +50,18 @@ from numpy import all as np_all
 from numpy import any as np_any
 from numpy import append as np_append
 from numpy import array as np_array
+from numpy import broadcast_to as np_broadcast_to
 from numpy import concatenate as np_concatenate
 from numpy import empty as np_empty
 from numpy import isin as np_isin
 from numpy import logical_not as np_logical_not
 from numpy import ndarray as np_ndarray
+from numpy import ndindex as np_ndindex
+from numpy import nonzero as np_nonzero
+from numpy import ravel as np_ravel
 from numpy import sum as np_sum
 from numpy import trace as np_trace
+from numpy import unravel_index as np_unravel_index
 from numpy import vectorize as np_vectorize
 from numpy import zeros as np_zeros
 from sympy import (
@@ -71,6 +77,7 @@ from sympy import (
     Rational,
     Symbol,
     cancel,
+    conjugate,
     eye,
     kronecker_product,
     nsimplify,
@@ -1440,6 +1447,18 @@ class RDBasis:
             dtype=object,
         )
 
+    @cached_property
+    def _units(self) -> np_ndarray:
+        """The matrices with a single 1 in the operators, without the identity in front of others."""
+        units = np_empty((self.dim, self.dim), dtype=object)
+        operators = [S.One if operator.is_identity else operator for operator in self.basis]
+        norms = np_broadcast_to(self.basis_lin_alg_norm, len(self.basis))
+        for i, j in np_ndindex(self.dim, self.dim):
+            # tr(B^dagger E_ij) / tr(B^dagger B)
+            parts = zip(operators, self.basis_matrices, norms, strict=True)
+            units[i, j] = Add(*[conjugate(matrix[i, j]) / norm * operator for operator, matrix, norm in parts])
+        return units
+
     @property
     def basis_ling_alg_norm(self) -> Any:
         """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
@@ -1643,18 +1662,10 @@ class RDCompositeBasis:
         if len(self.basis) == 1:
             self.basis_lin_alg_norm = self.dim
         else:
-            # Compute the normalization factor based on the trace of the matrix representation of the basis elements.
+            # The trace of a Kronecker product is the product of the traces.
             self.basis_lin_alg_norm = np_array(
-                [nsimplify((matrix.T.conjugate() @ matrix).trace()) for matrix in self.basis_matrices]
+                [prod(p) for p in product(*[np_ravel(basis.basis_lin_alg_norm) for basis in bases])], dtype=object
             )
-
-        self.__elements_projected = []
-        for i in range(self.dim):
-            for j in range(self.dim):
-                mat = sp_zeros(self.dim, self.dim)
-                mat[i, j] = 1
-                self.__elements_projected.append(self._project(mat))
-        self.__elements_projected = np_array(self.__elements_projected, dtype=object).reshape(self.dim, self.dim)
 
     def __repr__(self) -> str:
         return f"RDCompositeBasis({self.bases!r})"
@@ -1664,42 +1675,6 @@ class RDCompositeBasis:
         """The old spelling of `basis_lin_alg_norm`, still accepted with a ``FutureWarning``."""
         warn_renamed("basis_ling_alg_norm", "basis_lin_alg_norm")
         return self.basis_lin_alg_norm
-
-    def _project(self, to_be_projected: MatrixBase) -> Expr:
-        """
-        Projects a given matrix onto the composite basis.
-
-        Parameters
-        ----------
-        to_be_projected : Matrix
-            The matrix to be projected onto the composite basis. It should be compatible
-            with the dimensions of the composite basis.
-
-        Returns
-        -------
-        Expr
-            The projected representation of the input matrix in the composite basis: the expanded result of the
-            basis coefficients dot product with the composite basis.
-
-        Notes
-        -----
-        The projection is performed by computing the coefficients of the input matrix
-        in terms of the composite basis elements, normalizing the coefficients using
-        the `basis_lin_alg_norm`.
-        """
-        # Compute the coefficients of the input matrix in terms of the composite basis elements.
-        basis_coeffs = np_vectorize(cancel)(
-            np_trace(
-                [matrix.T.conjugate() @ to_be_projected for matrix in self.basis_matrices],
-                axis1=1,
-                axis2=2,
-            )
-        )
-
-        # Normalize the coefficients using the `basis_lin_alg_norm`.
-        basis_coeffs /= self.basis_lin_alg_norm
-
-        return basis_coeffs.dot(self.basis).expand()
 
     def project(self, to_be_projected: MatrixBase) -> Expr:
         """
@@ -1723,7 +1698,13 @@ class RDCompositeBasis:
         coeffs = np_array(to_be_projected, dtype=object)
         if coeffs.shape != (self.dim, self.dim):
             raise ValueError(f"Matrix to be projected has wrong shape {coeffs.shape}: expected {(self.dim, self.dim)}.")
-        return np_sum(coeffs * self.__elements_projected).expand()
+        return Add(*[coeffs[i, j] * self._unit_in_operators(i, j) for i, j in zip(*np_nonzero(coeffs))]).expand()
+
+    def _unit_in_operators(self, i: int, j: int) -> Expr:
+        """Returns the matrix with a single 1 at (i, j) in the operators: the product of those of the bases."""
+        dims = [basis.dim for basis in self.bases]
+        rows, columns = np_unravel_index(i, dims), np_unravel_index(j, dims)
+        return Mul(*[basis._units[row, column] for basis, row, column in zip(self.bases, rows, columns, strict=True)])
 
 
 class RDSymbol(Symbol):
