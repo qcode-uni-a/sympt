@@ -430,14 +430,24 @@ def test_basis_matrices(dim: int) -> None:
 
 @pytest.mark.parametrize(
     "basis",
-    [RDBasis("lambda", 4), RDBasis("P", 4, projector_form=True), RDCompositeBasis([spin, RDBasis("tau", 2)])],
+    [
+        RDBasis("lambda", 4),
+        RDBasis("P", 4, projector_form=True),
+        RDCompositeBasis([spin, RDBasis("tau", 2)]),
+        RDCompositeBasis([spin, RDBasis("P_3", 3, projector_form=True), RDBasis("tau", 2)]),
+    ],
     ids=repr,
 )
 def test_projecting_and_back(basis: RDBasis | RDCompositeBasis) -> None:
-    matrix = Matrix(4, 4, lambda i, j: symbols(f"m_{i}{j}"))
+    dim = basis.dim
+    matrix = Matrix(dim, dim, lambda i, j: symbols(f"m_{i}_{j}"))
     coefficients = group_by_operators(basis.project(matrix))
-    back = sum((coefficients[op] * op_matrix for op, op_matrix in zip(basis.basis, basis.basis_matrices)), sp_zeros(4))
-    assert (back - matrix).expand() == sp_zeros(4)
+    assert len(coefficients) == dim**2
+    back = sum(
+        (coefficients[op] * Matrix(op_matrix) for op, op_matrix in zip(basis.basis, basis.basis_matrices)),
+        sp_zeros(dim),
+    )
+    assert (back - matrix).expand() == sp_zeros(dim)
 
 
 def test_basis_errors() -> None:
