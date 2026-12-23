@@ -10,6 +10,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 
 - the [energy of a state](#energies),
 - the [ZZ interaction, dispersive shift, cross-Kerr interaction and anharmonicity](#interactions),
+- [where a number comes from](#where-it-comes-from),
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
 - [how accurate the result is](#how-accurate-is-it),
 - plots: [what was eliminated](#before-and-after), [the levels and their shifts](#levels), and [energies against a parameter](#where-it-holds),
@@ -73,6 +74,25 @@ frame.interaction(a, a, order=0)
 :::{note}
 The states 0 and 1 of a finite subspace are the first two rows of its matrices. With `omega_z / 2 * sz`, 0 is the state with the *higher* energy, so the dispersive shift gets the opposite sign.
 :::
+
+(where-it-comes-from)=
+## Where does it come from?
+
+`explain` takes the same as `interaction`, and lists the virtual transitions behind the result. Each path leads along the couplings to other states and back. It contributes the product of its couplings, divided by the energy gaps to the states on the way:
+
+```{code-cell} ipython3
+frame.explain(a, b)
+```
+
+With values, the contributions are numbers, with the largest one first. Here, almost the whole ZZ interaction comes from $|02\rangle$:
+
+```{code-cell} ipython3
+frame.explain(a, b, {omega_1: 5.0, omega_2: 5.3, alpha: 0.25, g: 0.005})
+```
+
+*Mixing* is the largest amplitude with which a state on the path mixes in; for a single step it is the coupling divided by the gap. Above 0.1 there is a warning sign: the path is close to a resonance.
+
+For the energy of a state, give the state as for `energy`: `frame.explain({a: 1})`. At higher orders there is also the line *the shifts change the gaps*: the energy of the state itself moves, and with it all its gaps. Driven systems aren't supported yet.
 
 (how-accurate-is-it)=
 ## How accurate is it?

@@ -119,6 +119,7 @@ from sympt.display import (
     terms_table,
     whole_formula,
 )
+from sympt.explain import Explanation, Paths, explanation
 from sympt.fractions import cancel
 from sympt.input_checks import (
     check_hermitian,
@@ -1986,25 +1987,26 @@ class EffectiveFrame:
         --------
         >>> frame.energy({spin: 0}) - frame.energy({spin: 1})  # the frequency of a spin, with the Lamb shift
         """
-        solved_order = self.__check_solved()
+        orders = range(self.__check_solved() + 1) if order is None else [order]
+        return sp_Add(*[factored(self.__energy(state, k)) for k in orders])
+
+    def __energy(self, state: Mapping[BosonOp | RDBasis, int] | int | None, order: int) -> Expr:
+        """Returns the energy of a state at an order, without simplifying it. It must not be coupled to others."""
         index, bosons = self._state(state)
-        energy = S.Zero
-        for k in range(solved_order + 1) if order is None else [order]:
-            matrix = self.project_bosons(bosons, k, "matrix")
-            matrix = matrix if isinstance(matrix, Matrix) else sp_Matrix([[matrix]])
-            leaves = any(
-                np_any(group.delta)
-                and all(bosons[MODES[N]] + d >= 0 for N, d in zip(group.Ns, group.delta))
-                and any(group.fn[:, index])
-                for group in self.__Hs_final.get(k, Expression()).expr
+        matrix = self.project_bosons(bosons, order, "matrix")
+        matrix = matrix if isinstance(matrix, Matrix) else sp_Matrix([[matrix]])
+        leaves = any(
+            np_any(group.delta)
+            and all(bosons[MODES[N]] + d >= 0 for N, d in zip(group.Ns, group.delta))
+            and any(group.fn[:, index])
+            for group in self.__Hs_final.get(order, Expression()).expr
+        )
+        if leaves or any(matrix[i, index] != 0 for i in range(matrix.rows) if i != index):
+            raise ValueError(
+                "The effective Hamiltonian couples this state to others, so it has no energy of its own. "
+                "method='FD' eliminates all couplings."
             )
-            if leaves or any(matrix[i, index] != 0 for i in range(matrix.rows) if i != index):
-                raise ValueError(
-                    "The effective Hamiltonian couples this state to others, so it has no energy of its own. "
-                    "method='FD' eliminates all couplings."
-                )
-            energy += factored(matrix[index, index]) if matrix.rows > index else S.Zero
-        return energy
+        return matrix[index, index] if matrix.rows > index else S.Zero
 
     def _state(self, state: Mapping[BosonOp | RDBasis, int] | int | None) -> tuple[int, dict[BosonOp, int]]:
         """Returns the row in the finite part and the numbers of bosons of a state, given as for `energy`."""
@@ -2064,6 +2066,85 @@ class EffectiveFrame:
                 for k in (range(solved_order + 1) if order is None else [order])
             ]
         )
+
+    def explain(
+        self,
+        x: BosonOp | RDBasis | Mapping[BosonOp | RDBasis, int] | int,
+        y: BosonOp | RDBasis | None = None,
+        values: Mapping[Any, Any] | None = None,
+        order: int | None = None,
+    ) -> Explanation:
+        """
+        Shows where an energy or an interaction comes from: the virtual transitions that contribute to it.
+
+        Each path leads along the couplings through other states and back. It contributes the product of the couplings
+        divided by the energy gaps to the states on the way. From fourth order on (third order, if a coupling is diagonal),
+        the energy also changes because its shift changes these gaps, which is a line of its own.
+
+        Parameters
+        ----------
+        x, y : BosonOp or RDBasis
+            Two modes or subspaces, for their `interaction`. For the energy of a state, only the state as for `energy`:
+            ``frame.explain({a: 1})``.
+        values : dict, optional
+            ``{omega: 5, g: 0.1}``: with a value for each symbol, the contributions are numbers, sorted by size. `hbar`
+            is 1 unless it is one of them.
+        order : int, optional
+            Only this perturbative order (default is None: all orders).
+
+        Returns
+        -------
+        Explanation
+            The contributions, which a notebook shows as a table; ``explain(...).contributions`` is the list of them.
+
+        Raises
+        ------
+        AttributeError
+            If `solve` has not been run.
+        ValueError
+            As `energy`, if the Hamiltonian is driven, which isn't supported, or if there are too many paths.
+
+        Examples
+        --------
+        >>> frame.explain(a, b, {omega_1: 5, omega_2: 5.3, alpha: 0.25, J: 0.005})  # ZZ of two transmons
+        The states are |a b⟩. 2 paths cancel each other and are left out.
+        Order  Path                Contribution  Mixing
+        2      |11⟩ → |02⟩ → |11⟩  −0.001        ⚠ 0.14
+        2      |11⟩ → |20⟩ → |11⟩  +9.09e-05     0.013
+               Sum                 −0.000909
+        """
+        solved_order = self.__check_solved()
+        if self.__do_time_dependent:
+            raise ValueError("`explain` can't explain driven Hamiltonians yet.")
+        states: list[tuple[Any, int]]
+        if y is None:
+            if isinstance(x, (BosonOp, RDBasis)):
+                raise ValueError("`explain` needs two modes or subspaces, or a state such as {a: 1}.")
+            states = [(x, 1)]
+        else:
+            states = [({x: 2} if x == y else {x: 1, y: 1}, 1), ({x: 1}, -1), ({y: 1}, -1), ({}, 1)]
+        orders = range(solved_order + 1) if order is None else range(order, order + 1)
+        starts: dict[Any, int] = {}
+        for state, factor in states:
+            for k in orders:
+                self.__energy(state, k)  # it must have one
+            index, bosons = self._state(state)
+            start = index, tuple(bosons.values())
+            starts[start] = starts.get(start, 0) + factor
+
+        dims = [subspace.dim for subspace in self.subspaces or []]
+        labels = [str(subspace.name) for subspace in self.subspaces or []]
+        if not dims and self.__Hs[0].expr[0].fn.rows > 1:
+            dims, labels = [self.__Hs[0].expr[0].fn.rows], ["row"]
+        labels += [str(mode_of(N).name) for N in self.__structure]
+
+        def name(state: tuple[int, tuple[int, ...]]) -> str:
+            numbers = [*map(int, np_unravel_index(state[0], dims) if dims else []), *state[1]]
+            return f"|{(',' if max(numbers) > 9 else '').join(map(str, numbers))}⟩"
+
+        couplings = {k: self.__Hs.get(k, Expression()) + self.__Vs.get(k, Expression()) for k in range(1, orders.stop)}
+        numbers = {symbol: sympify(value) for symbol, value in ({hbar: 1, **values} if values else {}).items()}
+        return explanation(Paths(self.__Hs[0], couplings), starts, orders, numbers, name, labels)
 
     @overload
     def project_bosons(
