@@ -104,6 +104,8 @@ frame.solve(max_order=4, method="FD")
 frame.check({omega_1: 4.4, omega_2: 5.0, alpha: 0.25, g: 0.01})
 ```
 
+The names of the symbols work too: `frame.check({"omega_1": 4.4, ...})`, also for the plots, `explain` and `lambdify`.
+
 If perturbation theory works, the errors fall from order to order. If they don't, there is a warning: the couplings are too strong, or two states are close to a resonance. The states with up to one boson in each mode are compared. Driven systems aren't supported yet.
 
 (before-and-after)=

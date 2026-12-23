@@ -43,6 +43,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import copy
+from functools import cached_property
 from typing import Any, Literal, NoReturn, overload
 
 from IPython.display import display
@@ -791,9 +792,9 @@ class EffectiveFrame:
     commutation_relations : dict
         The bosonic commutation relations used to normal-order the results (see `get_commutation_relations`).
     H, U, S : Expr, Matrix or dict
-        Set by `get_H`, `get_U` and `get_S`: the result in the form last requested.
+        The results of `get_H`, `get_U` and `get_S`, in the form last requested.
     H_corrections, U_corrections, S_corrections : dict
-        Set with them: the term of each order ({order: term}), in the same form.
+        The term of each order ({order: term}), in the same form.
 
     Methods
     -------
@@ -838,12 +839,34 @@ class EffectiveFrame:
         H is driven, it has an additional term.
     """
 
-    H: Any
-    U: Any
-    S: Any
-    H_corrections: dict[int, Any]
-    U_corrections: dict[int, Any]
-    S_corrections: dict[int, Any]
+    # the results are worked out when they are first read, and removed by `solve`
+
+    @cached_property
+    def H(self) -> Any:
+        return self.get_H()
+
+    @cached_property
+    def U(self) -> Any:
+        return self.get_U()
+
+    @cached_property
+    def S(self) -> Any:
+        return self.get_S()
+
+    @cached_property
+    def H_corrections(self) -> dict[int, Any]:
+        self.get_H()
+        return vars(self)["H_corrections"]
+
+    @cached_property
+    def U_corrections(self) -> dict[int, Any]:
+        self.get_U()
+        return vars(self)["U_corrections"]
+
+    @cached_property
+    def S_corrections(self) -> dict[int, Any]:
+        self.get_S()
+        return vars(self)["S_corrections"]
 
     def __init__(
         self,
@@ -1642,6 +1665,7 @@ class EffectiveFrame:
             # Return cached result if available.
             if hasattr(self, cache_attr):
                 setattr(self, corrections_attr, getattr(self, corr_cache_attr))
+                setattr(self, result_attr, getattr(self, cache_attr))
                 return getattr(self, cache_attr)
             # Otherwise, convert each element.
             corrections = {
@@ -1665,6 +1689,7 @@ class EffectiveFrame:
             # Return cached result if available.
             if hasattr(self, cache_attr) and getattr(self, cache_attr).get(extra) is not None:
                 setattr(self, corrections_attr, getattr(self, corr_cache_attr)[extra])
+                setattr(self, result_attr, getattr(self, cache_attr)[extra])
                 return getattr(self, cache_attr)[extra]
             if not hasattr(self, cache_attr):
                 setattr(self, cache_attr, {})
@@ -1877,7 +1902,8 @@ class EffectiveFrame:
         Parameters
         ----------
         values : dict, optional
-            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet. `hbar` is 1 unless it is one of them.
+            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet, or for its name. `hbar` is 1 unless it is
+            one of them.
         bosons : int or dict, optional
             The number of states of every mode in the diagonalization, or ``{a: 10, b: 5}`` (default is 10). States with
             up to 1 boson in each mode are compared.
@@ -1943,6 +1969,21 @@ class EffectiveFrame:
         parts = [*self.__Hs.values(), *self.__Vs.values()]
         return {x for part in parts for group in part.expr for x in group.fn.free_symbols} - {hbar, *MODES}
 
+    def _symbol(self, name: Any, others: Iterable[Any] = ()) -> Any:
+        """Returns the symbol of the Hamiltonian, or one of some others, with the name of a string or another symbol."""
+        symbols = {*self._symbols, hbar, *others}
+        if name in symbols or not isinstance(name, str | Symbol):
+            return name
+        found = [symbol for symbol in symbols if str(symbol) == str(name)]
+        if len(found) != 1 and isinstance(name, str):
+            problem = "No symbol" if not found else "More than one symbol"
+            raise ValueError(f"{problem} is named {name!r}, only: {', '.join(sorted(map(str, symbols - {hbar})))}.")
+        return found[0] if len(found) == 1 else name
+
+    def _values(self, values: Mapping[Any, Any] | None) -> dict[Any, Any]:
+        """Returns values for symbols, which can be given by their names."""
+        return {self._symbol(name): value for name, value in (values or {}).items()}
+
     def _matrices(
         self, values: Mapping[Any, Any] | None, bosons: int | Mapping[BosonOp, int]
     ) -> tuple[Any, list[Any], Any, list[int], list[int]]:
@@ -1956,8 +1997,9 @@ class EffectiveFrame:
         """
         self.__check_solved()
         numbers = self.__numbers_of_states(bosons)
-        arrays = {symbol: value for symbol, value in (values or {}).items() if isinstance(value, np_ndarray)}
-        fixed = {symbol: value for symbol, value in (values or {}).items() if symbol not in arrays}
+        values = self._values(values)
+        arrays = {symbol: value for symbol, value in values.items() if isinstance(value, np_ndarray)}
+        fixed = {symbol: value for symbol, value in values.items() if symbol not in arrays}
         key = self.__solved, fixed, list(arrays), numbers
         if self.__functions is None or self.__functions[0] != key:
             H = sum([*self.__Hs.values(), *self.__Vs.values()], Expression())
@@ -2030,6 +2072,8 @@ class EffectiveFrame:
 
     def _state(self, state: Mapping[BosonOp | RDBasis, int] | int | None) -> tuple[int, dict[BosonOp, int]]:
         """Returns the row in the finite part and the numbers of bosons of a state, given as for `energy`."""
+        if isinstance(state, BosonOp | RDBasis):
+            raise ValueError("A state is a dictionary such as {a: 1}, with the numbers of bosons and of the states.")
         index, dim = 0, self.__Hs_final[0].expr[0].fn.rows
         if isinstance(state, int):
             if state not in range(dim):
@@ -2137,7 +2181,8 @@ class EffectiveFrame:
         solved_order = self.__check_solved()
         if self.__do_time_dependent:
             raise ValueError("`explain` can't explain driven Hamiltonians yet.")
-        if values and has_ranges(values):
+        values = self._values(values)
+        if has_ranges(values):
             return with_sliders(lambda chosen: display(self.explain(x, y, chosen, order)), values)
         states: list[tuple[Any, int]]
         if y is None:
@@ -2270,7 +2315,7 @@ class EffectiveFrame:
 
     def lambdify(
         self,
-        args: Sequence[Expr],
+        args: Sequence[Expr | str],
         bosons: int | Mapping[BosonOp, int] = 10,
         operator: Expr | Matrix | None = None,
         modules: Literal["numpy", "jax"] = "numpy",
@@ -2281,8 +2326,8 @@ class EffectiveFrame:
         Parameters
         ----------
         args : list of Symbol
-            The arguments of the function: all symbols without a value, and the time t if H is driven. `hbar` is 1
-            unless it is one of them.
+            The arguments of the function: all symbols without a value, or their names, and the time t if H is driven.
+            `hbar` is 1 unless it is one of them.
         bosons : int or dict, optional
             The number of states of every mode, or ``{a: 10, b: 5}`` with one for each mode (default is 10: the states
             with 0 to 9 bosons).
@@ -2318,6 +2363,7 @@ class EffectiveFrame:
         """
         solved_order = self.__check_solved()
         numbers = self.__numbers_of_states(bosons)
+        args = [self._symbol(arg, operator.free_symbols if operator is not None else ()) for arg in args]
         if operator is None:
             expression = merged(sum(self.__Hs_final.values(), Expression()))
         else:

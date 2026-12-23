@@ -46,7 +46,7 @@ In a notebook, a frame shows its result: the whole formula, and what each term d
 frame.get_H()
 ```
 
-It also returns matrices (`"matrix"`) and dictionaries with one entry for each product of bosonic operators (`"dict"`). After it, `frame.H_corrections` has each order on its own.
+It also returns matrices (`"matrix"`) and dictionaries with one entry for each product of bosonic operators (`"dict"`). `frame.H_corrections` has each order on its own.
 
 ## Methods
 

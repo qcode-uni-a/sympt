@@ -150,8 +150,9 @@ class FramePlots:
         frame, plt = self._frame, pyplot()
         if frame._is_driven:
             raise ValueError("`energies` can't draw driven Hamiltonians yet.")
+        symbol, values = frame._symbol(symbol), frame._values(values)
         if grid is None:
-            grid = np.linspace(*default_range(symbol, {**(frame.symbol_values or {}), **(values or {})}), 200)
+            grid = np.linspace(*default_range(symbol, {**(frame.symbol_values or {}), **values}), 200)
         grid = np.asarray(grid, dtype=float)
         values, starts = with_ranges(frame, values, bosons, {symbol: grid})
         if has_ranges(values):
