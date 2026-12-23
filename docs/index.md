@@ -23,6 +23,7 @@ $$ZZ = \frac{4 \alpha g^2}{\alpha^2 - (\omega_1 - \omega_2)^2}$$
 | What an error or warning means | [](guide/checks.md) |
 | Complete calculations, many of them from papers | [](examples.md) |
 | Classes and functions | [](reference.md) |
+| What is new | [](changelog.md) |
 
 ```{toctree}
 :hidden:
@@ -40,5 +41,6 @@ guide/checks
 
 examples
 reference
+changelog
 about
 ```
