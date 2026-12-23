@@ -86,6 +86,13 @@ def test_chain_of_spins(benchmark: Benchmark) -> None:
 # ---- Matrices ----------------------------------------------------------------------------------------------------------
 
 
+def test_many_states_with_few_couplings(benchmark: Benchmark) -> None:
+    # 32 states, each one coupled to 5 others, as for a chain of spins
+    H = sp.diag(*[w * i.bit_count() + W * i / 100 for i in range(32)])
+    V = sp.Matrix(32, 32, lambda i, j: g if (int(i) ^ int(j)).bit_count() == 1 else 0)
+    run(benchmark, lambda: EffectiveFrame(H, V, verbose=False).solve(max_order=2, method="FD"), rounds=1)
+
+
 @pytest.mark.parametrize(("size", "order", "symbolic"), [(4, 4, True), (6, 3, True), (10, 4, False), (20, 3, False)])
 def test_two_blocks(benchmark: Benchmark, size: int, order: int, symbolic: bool) -> None:
     half = size // 2

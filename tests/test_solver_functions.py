@@ -80,7 +80,10 @@ def test_matrix_of_energy_denominators() -> None:
     assert static[0, 0] == static[1, 1] == 0
     assert sp.expand(static[0, 1] + static[1, 0]) == 0
     assert sp.expand(denominators((1,))[0, 0] - w) == 0
-    assert denominators((0,)) is static  # computed once
+    assert denominators((0,))[0, 1] is static[0, 1]  # computed once
+    # only the elements that are needed
+    needed = denominators((0,), [(1, 0)])
+    assert needed[1, 0] == static[1, 0] and needed[0, 1] == 0
 
 
 @pytest.mark.parametrize("coupling", [g * sx, g * sy, g * sx * (a + ad), g * sz * (a**2 + ad**2)])
