@@ -50,8 +50,10 @@ The last line gives 4αg² / ((α − ω₁ + ω₂)(α + ω₁ − ω₂)).
 ## Features
 
 - **Methods:** Schrieffer–Wolff transformation, full diagonalization, and the elimination of any couplings you choose (ACE), to any order.
-- **Systems:** spins and other finite systems, bosonic modes without a cutoff, matrices, and [periodic drives](https://qcode-uni-a.github.io/sympt/guide/driven.html).
+- **Systems:** spins and other finite systems, bosonic modes without a cutoff, matrices, unperturbed parts that aren't diagonal, and [periodic drives](https://qcode-uni-a.github.io/sympt/guide/driven.html).
 - **Formulas:** effective Hamiltonians, operators in the effective frame, energies, ZZ interactions, dispersive shifts and anharmonicities.
+- **Understanding:** [where a result comes from](https://qcode-uni-a.github.io/sympt/guide/numbers.html#where-it-comes-from), how accurate it is, and plots with sliders in notebooks.
+- **Design:** [the parameters for a wanted result](https://qcode-uni-a.github.io/sympt/examples/D1_Tunable_coupler.html), such as a chip without ZZ interaction.
 - **Numbers:** [fast functions](https://qcode-uni-a.github.io/sympt/guide/numbers.html) with numpy or JAX for sweeps, fits and simulations.
 
 ## Contributing

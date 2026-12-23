@@ -59,6 +59,7 @@ EXAMPLES = {
     "C3_EDSR": "Electric dipole spin resonance",
     "C4_ParametricLightInteraction": "Parametric light–matter interaction",
     "C5_EDSR Crosstalk": "Crosstalk in electric dipole spin resonance",
+    "C6_Flopping_mode_spin_qubit": "Spin–photon coupling in a double quantum dot",
     "F1_Stochastic_Matrix_ACE_SymPT": "Eliminating arbitrary couplings of a matrix",
     "F2_Stochastic_Matrix_ACE_Blocks": "Block diagonalization of a matrix",
 }
