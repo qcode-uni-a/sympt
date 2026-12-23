@@ -13,7 +13,7 @@ An effective Hamiltonian is often only the first step. This page shows how to ge
 - [where a number comes from](#where-it-comes-from),
 - [numbers for many parameters](#numerical-functions), for sweeps, fits and plots,
 - [how accurate the result is](#how-accurate-is-it),
-- plots: [what was eliminated](#before-and-after), [the levels and their shifts](#levels), and [energies against a parameter](#where-it-holds),
+- plots: [what was eliminated](#before-and-after), [the levels and their shifts](#levels), and [energies against a parameter](#where-it-holds), also with [sliders](#sliders),
 - [observables](#observables) and [simulations with QuTiP](#qutip), and [derivatives with JAX](#jax).
 
 The example is a pair of coupled transmons:
@@ -137,6 +137,31 @@ frame.plot.energies(omega_1, np.linspace(4.5, 4.9, 200), values, shifts=True);
 ```
 
 By default it shows the states with up to one boson in each mode. Others are given as for `energy`: `states=[{a: 1}, {a: 1, b: 1}]`.
+
+(sliders)=
+## Sliders
+
+In a notebook, the plots have a slider for each symbol without a value. So you can look around before you have any numbers:
+
+```python
+frame.plot.levels()
+```
+
+The ranges fit to the values that you do give, and the sliders start away from resonances. With `{omega_2: 5.0}`, the other frequencies go up to 10 and `g` up to 0.5.
+
+Choose a range yourself by giving it instead of a value, also for `explain`:
+
+```python
+values = {omega_2: 5.0, alpha: (0.15, 0.35), g: (0, 0.05)}
+frame.plot.energies(omega_1, np.linspace(4.4, 4.9, 200), values, shifts=True)
+```
+
+```{image} ../images/sliders.gif
+:alt: Two sliders above a plot. With a larger coupling, the lines leave the dots further away from the resonance.
+:width: 520px
+```
+
+Sliders need ipywidgets, which `pip install sympt[plot]` installs too. They only move while the notebook is running, not in the preview on GitHub.
 
 (numerical-functions)=
 ## Numerical functions: `lambdify`

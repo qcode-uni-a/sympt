@@ -33,7 +33,7 @@ readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.12"
 
 [project.optional-dependencies]
-plot = ["matplotlib>=3.9"]
+plot = ["matplotlib>=3.9", "ipywidgets>=8"]
 
 [project.urls]
 Documentation = "https://qcode-uni-a.github.io/sympt/"
@@ -51,7 +51,7 @@ version = {attr = "sympt.__version__"}
 # for development: `uv pip install -e . --group test`; the example notebooks run as tests
 # with `--group examples` and `pytest --nbmake examples`
 [dependency-groups]
-test = ["pytest>=8", "matplotlib>=3.9"]
+test = ["pytest>=8", "matplotlib>=3.9", "ipywidgets>=8"]
 benchmark = ["pytest>=8", "pytest-benchmark>=5"]
 examples = ["nbmake>=1.5", "matplotlib>=3.8", "scipy>=1.13"]
 docs = ["sphinx>=8", "furo", "myst-nb>=1.2", "sphinx-llm>=1.2", "matplotlib>=3.8", "scipy>=1.13"]

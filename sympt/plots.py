@@ -6,10 +6,12 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from IPython.display import display
 from sympy import latex
 from sympy.physics.quantum.boson import BosonOp
 
 from sympt.input_checks import STRONG
+from sympt.sliders import default_range, has_ranges, with_ranges, with_sliders
 
 if TYPE_CHECKING:
     from sympt.solver import EffectiveFrame
@@ -22,6 +24,9 @@ NAMED = 16
 
 # About how many dots show the exact energies of a state, so that the lines stay visible.
 DOTS = 40
+
+# The color of a resonance.
+RESONANT = "#d9482b"
 
 # Colors that can be told apart, also by those who are color-blind.
 COLORS = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647")
@@ -36,8 +41,19 @@ def pyplot() -> Any:
     return pyplot
 
 
+def show(figure: Any) -> None:
+    """Shows a figure below sliders."""
+    display(figure)
+    pyplot().close(figure)  # a notebook would show it again
+
+
 class FramePlots:
-    """The plots of a frame: ``frame.plot.matrix(...)``. Each returns the matplotlib axes, to change them or to save them."""
+    """
+    The plots of a frame: ``frame.plot.matrix(...)``. Each returns the matplotlib axes, to change them or to save them.
+
+    If one of the values is a range, such as ``g: (0, 0.1)``, a notebook shows a slider for it, and also for symbols
+    without a value. Then the plot returns a widget, and always draws in a figure of its own.
+    """
 
     def __init__(self, frame: EffectiveFrame) -> None:
         self._frame = frame
@@ -51,14 +67,14 @@ class FramePlots:
         """
         Draws the matrices of the Hamiltonian and of the effective one next to each other.
 
-        What was eliminated is empty in the second one. The colors show the sizes of the elements on the same logarithmic
+        What was eliminated is empty in the second one, and at a resonance its elements are infinite, in red. The colors show the sizes of the elements on the same logarithmic
         scale.
 
         Parameters
         ----------
         values : dict, optional
             ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet, and for the time t if H is driven. `hbar`
-            is 1 unless it is one of them.
+            is 1 unless it is one of them. A range, such as ``g: (0, 0.1)``, gives a slider in a notebook.
         bosons : int or dict, optional
             The number of states of every mode, or ``{a: 10, b: 5}`` (default is 4).
         axes : sequence of two matplotlib Axes, optional
@@ -78,13 +94,16 @@ class FramePlots:
         ValueError
             If a symbol has no value, or `bosons` lacks a mode.
         """
+        values, starts = with_ranges(self._frame, values, bosons)
+        if has_ranges(values):
+            return with_sliders(lambda chosen: show(self.matrix(chosen, bosons)[0].figure), values, starts)
         full, orders, _, dims, numbers = self._frame._matrices(values, bosons)
         return before_and_after(full, sum(orders), names_of_states(dims, numbers), axes)
 
     def energies(
         self,
         symbol: Any,
-        grid: Any,
+        grid: Any = None,
         values: Mapping[Any, Any] | None = None,
         states: Sequence[Mapping[Any, int] | int] | None = None,
         shifts: bool = False,
@@ -100,10 +119,10 @@ class FramePlots:
         ----------
         symbol : Symbol
             The parameter.
-        grid : array_like
-            Its values.
+        grid : array_like, optional
+            Its values (default is None: a range that fits to the other values).
         values : dict, optional
-            ``{omega: 5, g: 0.1}``: a value for each other symbol that has none yet.
+            ``{omega: 5, g: 0.1}``: a value for each other symbol that has none yet, or a range for a slider.
         states : list, optional
             The states, each as for `EffectiveFrame.energy`: ``[{a: 1}, {a: 1, spin: 1}]`` (default is None: up to eight
             states with at most one boson in each mode).
@@ -131,8 +150,15 @@ class FramePlots:
         frame, plt = self._frame, pyplot()
         if frame._is_driven:
             raise ValueError("`energies` can't draw driven Hamiltonians yet.")
+        if grid is None:
+            grid = np.linspace(*default_range(symbol, {**(frame.symbol_values or {}), **(values or {})}), 200)
         grid = np.asarray(grid, dtype=float)
-        full, orders, U, dims, numbers = frame._matrices({**(values or {}), symbol: grid}, bosons)
+        values, starts = with_ranges(frame, values, bosons, {symbol: grid})
+        if has_ranges(values):
+            return with_sliders(
+                lambda chosen: show(self.energies(symbol, grid, chosen, states, shifts, bosons).figure), values, starts
+            )
+        full, orders, U, dims, numbers = frame._matrices({**values, symbol: grid}, bosons)
         shape = (len(grid), full.shape[-1], full.shape[-1])
         full, effective, U, H0 = (np.broadcast_to(matrix, shape) for matrix in (full, sum(orders), U, orders[0]))
         if states is None:
@@ -191,7 +217,7 @@ class FramePlots:
         Parameters
         ----------
         values : dict, optional
-            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet.
+            ``{omega: 5, g: 0.1}``: a value for each symbol that has none yet, or a range for a slider.
         states : list, optional
             The states, each as for `EffectiveFrame.energy` (default is None: those with up to two bosons altogether).
         bosons : int or dict, optional
@@ -215,6 +241,9 @@ class FramePlots:
         frame, plt = self._frame, pyplot()
         if frame._is_driven:
             raise ValueError("`levels` can't draw driven Hamiltonians yet.")
+        values, starts = with_ranges(frame, values, bosons)
+        if has_ranges(values):
+            return with_sliders(lambda chosen: show(self.levels(chosen, states, bosons)[0].figure), values, starts)
         full, orders, U, dims, numbers = frame._matrices(values, bosons)
         effective, energies = sum(orders), np.diag(orders[0]).real
         if states is None:
@@ -273,7 +302,7 @@ def draw_levels(
             ratio = coupling / gap if gap else np.inf
             is_strong = not is_kept and ratio > STRONG
             style = "-" if is_kept or is_strong else (0, (3, 3))
-            color = "#d9482b" if is_strong else "0.7"
+            color = RESONANT if is_strong else "0.7"
             ends = (x + half, place[other] - half), (energies[row], energies[other])
             ax.plot(*ends, ls=style, color=color, lw=1.8 if is_strong else 1.2, zorder=1)
             if not is_kept:
@@ -333,11 +362,12 @@ def before_and_after(full: Any, effective: Any, names: Sequence[str], axes: Sequ
     """
     Draws the sizes of the elements of two matrices next to each other, on the same logarithmic scale.
 
-    Elements that are 0 stay empty, so what was eliminated can be seen at a glance.
+    Elements that are 0 stay empty, so what was eliminated can be seen at a glance. Infinite ones, at a resonance, are red.
     """
     plt = pyplot()
     sizes = [np.abs(matrix) for matrix in (full, effective)]
-    largest = max(np.nanmax(size) for size in sizes) or 1.0
+    largest = max(size[np.isfinite(size)].max(initial=0) for size in sizes) or 1.0
+    sizes = [np.where(np.isfinite(size), size, 10 * largest) for size in sizes]
     shown = [np.where(size > NOTHING * largest, size, np.nan) for size in sizes]
     smallest = min((np.nanmin(size) for size in shown if np.isfinite(size).any()), default=largest / 10)
     if axes is None:
@@ -345,7 +375,7 @@ def before_and_after(full: Any, effective: Any, names: Sequence[str], axes: Sequ
     colors = plt.matplotlib.colors
     norm = colors.LogNorm(min(smallest, largest / 10), largest)
     # not from white on: the smallest elements would look like empty ones
-    blues = colors.ListedColormap(plt.get_cmap("Blues")(np.linspace(0.2, 1, 256)))
+    blues = colors.ListedColormap(plt.get_cmap("Blues")(np.linspace(0.2, 1, 256))).with_extremes(over=RESONANT)
     for ax, size, title in zip(axes, shown, ("Hamiltonian", "Effective Hamiltonian"), strict=True):
         image = ax.imshow(size, cmap=blues, norm=norm)
         ax.set_title(title, loc="left")
