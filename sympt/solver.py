@@ -49,12 +49,12 @@ from typing import Any, Literal, NoReturn, overload
 from IPython.display import display
 
 # Third-party imports
-from numpy import all as np_all
 from numpy import any as np_any
 from numpy import array as np_array
 from numpy import eye as np_eye
 from numpy import nan_to_num as np_nan_to_num
 from numpy import ndarray as np_ndarray
+from numpy import ndindex as np_ndindex
 from numpy import nonzero as np_nonzero
 from numpy import prod as np_prod
 from numpy import sum as np_sum
@@ -330,8 +330,8 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
     Parameters
     ----------
     W_delta : callable
-        The function returned by `get_w_delta`: maps a boson shift (tuple of int) to the array of energy
-        denominators.
+        The function returned by `get_w_delta`: maps a boson shift (tuple of int) and the elements that are needed to
+        the array of energy denominators.
     P_ : Expression
         The terms of this order to eliminate (the "to remove" part of P).
     correct_denominator : bool, optional
@@ -361,11 +361,10 @@ def get_Eta(W_delta: Callable[..., Any], P_: Expression, correct_denominator: bo
         P_mat = MutableDenseMatrix(mul_group.fn)
         P_mat_non_zeros = np_nonzero(P_mat)
 
-        D = W_delta(tuple(Delta))
+        D = W_delta(tuple(Delta), zip(*P_mat_non_zeros))
         changes = tuple((n, int(d)) for n, d in zip(mul_group.Ns, Delta) if n in MODES)
 
         if not correct_denominator:
-            D = D.copy()  # W_delta's arrays are cached
             # every element to eliminate needs a nonzero energy denominator: dividing it by 1 instead would give a
             # wrong result without any warning
             for i, j in zip(*P_mat_non_zeros):
@@ -584,9 +583,9 @@ def w_uv_delta(H0_expr: Expression, uu: int, vv: int, Delta: np_ndarray) -> Expr
     return result if any(isinstance(group, NumberGroup) for group in H0_expr.expr) else result.xreplace(operators)
 
 
-def get_w_delta(H0_expr: Expression) -> memoized:
+def get_w_delta(H0_expr: Expression) -> Callable[..., np_ndarray]:
     """
-    Returns a cached function giving the matrix of energy denominators for a boson shift.
+    Returns a function giving the matrix of energy denominators for a boson shift.
 
     Parameters
     ----------
@@ -595,24 +594,23 @@ def get_w_delta(H0_expr: Expression) -> memoized:
 
     Returns
     -------
-    memoized
-        A function `w_delta(shift)` that takes the boson shift as a tuple of int and returns an object ndarray
-        of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, shift)`.
-        The diagonal is left 0 when the shift is zero. Results are cached per shift.
+    callable
+        A function `w_delta(shift, elements=None)` that takes the boson shift as a tuple of int and returns an object
+        ndarray of the shape of the finite part, whose element [uu, vv] is `w_uv_delta(H0_expr, uu, vv, shift)`. The
+        diagonal is left 0 when the shift is zero. With `elements`, only these are worked out, and the others are 0:
+        most states aren't coupled, and need no energy denominator. Each one is only worked out once.
     """
-    fin_shape = H0_expr.expr[0].fn.shape
+    shape = H0_expr.expr[0].fn.shape
+    gap = memoized(lambda shift, i, j: w_uv_delta(H0_expr, i, j, np_array(shift)))
 
-    def w_delta(shift: tuple[Any, ...]) -> np_ndarray:
-        delta = np_array(shift)
-        res = np_zeros(fin_shape, dtype=object)
-        for uu in range(fin_shape[0]):
-            for vv in range(fin_shape[1]):
-                if np_all(delta == 0) and uu == vv:
-                    continue
-                res[uu, vv] = w_uv_delta(H0_expr, uu, vv, delta)
-        return res
+    def w_delta(shift: tuple[Any, ...], elements: Iterable[tuple[int, int]] | None = None) -> np_ndarray:
+        gaps = np_zeros(shape, dtype=object)
+        for i, j in np_ndindex(shape) if elements is None else elements:
+            if i != j or any(shift):
+                gaps[i, j] = gap(shift, int(i), int(j))
+        return gaps
 
-    return memoized(w_delta)
+    return w_delta
 
 
 type Parts = tuple[Expression, Expression]  # the part to remove and the part to keep
