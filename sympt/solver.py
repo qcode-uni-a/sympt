@@ -109,6 +109,7 @@ from sympt.classes import (
 )
 from sympt.design import MANY, TOO_STRONG, Design, Solution, solutions_of
 from sympt.display import (
+    ROWS,
     Term,
     couplings_table,
     folded,
@@ -123,6 +124,7 @@ from sympt.display import (
     terms_table,
     whole_formula,
 )
+from sympt.eigenbasis import Eigenbasis
 from sympt.explain import Paths, explanation
 from sympt.fractions import cancel
 from sympt.input_checks import (
@@ -145,7 +147,7 @@ from sympt.number_form import (
 from sympt.numerical import largest_errors, matrix_function, numerical_function, strongest_mixing
 from sympt.plots import FramePlots
 from sympt.shared_parts import forget_parts
-from sympt.shorten import NotShortened, current_shortener, shared_shortener
+from sympt.shorten import NotShortened, Shortener, current_shortener, shared_shortener
 from sympt.sliders import has_ranges, with_sliders
 from sympt.utils import (
     P,
@@ -160,6 +162,9 @@ from sympt.utils import (
 )
 
 logger = setup_logger(__name__)
+
+# Sums with up to this number of parts are written as one fraction, in results with a non-diagonal H0.
+SHORT = 200
 
 # The attributes holding results converted from a solve: H, U and S (and their corrections) in each form. A new
 # solve removes them all; S's are also kept apart by `extract_ns`.
@@ -237,7 +242,7 @@ class Converted(Mapping[int, Expression]):
         return len(self.orders)
 
 
-def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
+def in_operators(matrix: Matrix, basis: RDCompositeBasis, eigenbasis: Eigenbasis | None = None) -> Expr:
     """
     Writes a matrix with the operators of a basis.
 
@@ -247,6 +252,8 @@ def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
         The matrix.
     basis : RDCompositeBasis
         The basis.
+    eigenbasis : Eigenbasis, optional
+        The states of the matrix, if they aren't those of the basis.
 
     Returns
     -------
@@ -255,12 +262,37 @@ def in_operators(matrix: Matrix, basis: RDCompositeBasis) -> Expr:
     """
     if not all(element.is_commutative for element in matrix.todok().values()):
         # functions of number operators: products of them become part of the operators
+        matrix = eigenbasis.matrix_back(matrix) if eigenbasis is not None else matrix
         return sp_Add(*[cancel(v) * k for k, v in group_by_operators(basis.project(matrix)).items()])
-    return sp_Add(*[coefficient * operator for operator, coefficient in coefficients(matrix, basis)])
+    return sp_Add(*[coefficient * operator for operator, coefficient in coefficients(matrix, basis, eigenbasis)])
 
 
-def coefficients(matrix: Matrix, basis: RDCompositeBasis) -> list[tuple[Any, Expr]]:
-    """Returns the operators of a basis and their coefficients in a matrix, whose elements commute."""
+def coefficients(
+    matrix: Matrix, basis: RDCompositeBasis, eigenbasis: Eigenbasis | None = None
+) -> list[tuple[Any, Expr]]:
+    """
+    Returns the operators of a basis and their coefficients in a matrix, whose elements commute.
+
+    If the matrix is written with other states, each operator of these is a sum of a few operators of the basis.
+    """
+    if eigenbasis is not None:
+        parts: dict[int, list[Expr]] = {}
+        # with a symbol for each square root, which is much faster to simplify
+        for m, (_, coefficient) in enumerate(coefficients(eigenbasis.shorten(matrix), basis)):
+            if coefficient != 0:
+                for n, factor in enumerate(
+                    eigenbasis.operator_back(m, basis.basis_matrices[m], lambda M: coefficients(M, basis))
+                ):
+                    if factor != 0:
+                        parts.setdefault(n, []).append(factor * coefficient)
+        result = []
+        for n in sorted(parts):
+            total = sp_Add(*parts[n])
+            # each part is a reduced fraction; a single one for a long sum takes too long
+            if Shortener().cost(total) < SHORT:
+                total = cancel(cancel(total).xreplace(eigenbasis.formulas))
+            result.append((basis.basis[n], total.xreplace(eigenbasis.formulas)))
+        return result
     norms = basis.basis_lin_alg_norm
     result = []
     for i, (operator, element) in enumerate(zip(basis.basis, basis.basis_matrices, strict=True)):
@@ -882,8 +914,9 @@ class EffectiveFrame:
         ----------
         H : Expr or Matrix
             The Hamiltonian, written with RDOperators of `subspaces`, bosonic operators (BosonOp) and RDSymbols,
-            or as a sympy Matrix. For "SW", the part that stays (block-)diagonal, with a diagonal zeroth order;
-            for "FD" and "ACE", it can be the whole Hamiltonian.
+            or as a sympy Matrix. For "SW", the part that stays (block-)diagonal;
+            for "FD" and "ACE", it can be the whole Hamiltonian. Its zeroth order doesn't have to be diagonal in the finite
+            subspaces, if there is a formula for its eigenstates: always for two states, and for numbers.
         V : Expr or Matrix, optional
             The perturbation, of the same type (and shape) as `H`. For "SW", the couplings to eliminate: no
             zeroth-order and no diagonal terms. For "FD" and "ACE" it is added to `H` (default is None).
@@ -956,6 +989,12 @@ class EffectiveFrame:
         state, plain = "not solved yet", repr(self)
         if self.__solved is not None:
             state = f"solved with {self.__solved[0]} to order {self.__solved[1]}"
+            if self.__eigenbasis is not None:
+                energies = self.__Hs[0].expr[0].fn.xreplace(dict.fromkeys(MODES, S.Zero)).diagonal()
+                dims = [subspace.dim for subspace in self.subspaces or []] or [len(energies)]
+                rows = [["".join(map(str, n)), math(E)] for n, E in zip(np_ndindex(*dims), energies[:ROWS])]
+                intro = '<p class="soft">The unperturbed Hamiltonian isn\'t diagonal. Energies and couplings are those of its eigenstates.</p>'
+                parts.append(folded("Unperturbed states", intro + table(["State", "Energy"], rows), "eigenstates"))
             terms, too_long = self.__terms()
             if not too_long:
                 plain += plain_formula(r"H_\mathrm{eff}", terms)
@@ -1001,8 +1040,9 @@ class EffectiveFrame:
                 continue
             for fn, bosonic in groups:
                 if basis is not None:
-                    parts = coefficients(fn, basis)
+                    parts = coefficients(fn, basis, self.__eigenbasis)
                 else:
+                    fn = self.__eigenbasis.matrix_back(fn) if self.__eigenbasis is not None else fn
                     parts = [(S.One, fn[0] if fn.shape == (1, 1) else fn)]
                 for operator, part in parts:
                     if part != 0:
@@ -1219,6 +1259,7 @@ class EffectiveFrame:
 
         # Compute the perturbative expression for the Hamiltonian
         Hs_total = self.__orders_of(self.__H_old)
+        self.__eigenbasis = self.__find_eigenbasis(Hs_total)
 
         # For each order, the parts of the Hamiltonian to remove (Vs) and to keep (Hs)
         self.__Vs = {}
@@ -1230,6 +1271,11 @@ class EffectiveFrame:
             self.__Hs = Hs_total
             # Compute the perturbative expression for the perturbative interaction
             self.__Vs = self.__orders_of(self.__V_old)
+            if self.__eigenbasis is not None:
+                for k, V in self.__Vs.items():
+                    # in the eigenstates of H0, V can have diagonal terms, which stay
+                    self.__Vs[k], kept = separate_diagonal_off_diagonal(self.__eigenbasis.into(V))
+                    self.__Hs[k] = self.__Hs.get(k, Expression()) + kept
             tmp_H0_expr = self.__Hs.get(0)  # Expression of zeroth order hamiltonian
             if not tmp_H0_expr:  # check if Hamiltonian has zeroth order term
                 raise ValueError("The provided Hamiltonian contains no diagonal zeroth order term.")
@@ -1350,6 +1396,34 @@ class EffectiveFrame:
 
         return H0_expr, B_P
 
+    def __find_eigenbasis(self, Hs: dict[int, Expression]) -> Eigenbasis | None:
+        """
+        Returns the eigenstates of the unperturbed Hamiltonian if it isn't diagonal, and writes all orders with them.
+
+        Raises
+        ------
+        ValueError
+            If there is no formula for the eigenstates, or if they depend on the numbers of bosons.
+        """
+        H0 = Hs.get(0)
+        if H0 is None or any(np_any(group.delta) for group in H0.expr) or H0.is_time_dependent:
+            return None  # what is wrong with the last two is said later
+        matrix = sum((group.fn for group in H0.expr), sp_zeros(*H0.expr[0].fn.shape)).subs(self.symbol_values or {})
+        if matrix.is_diagonal():
+            return None
+        dims = [subspace.dim for subspace in self.subspaces or []] or [matrix.rows]
+        Ns = [N for N in H0.expr[0].Ns if N in MODES]
+        eigenbasis = Eigenbasis.of(matrix, dims, Ns)
+        if eigenbasis is None:
+            raise ValueError(
+                "The unperturbed Hamiltonian isn't diagonal, and there is no short formula for its eigenstates. Give "
+                f"numbers with symbol_values, or a perturbative order to some of these terms: {H0}. {order_hint(H0)}"
+            )
+        self._info("The unperturbed Hamiltonian isn't diagonal: solving with its eigenstates.")
+        Hs.update({k: eigenbasis.into(H) for k, H in Hs.items()})
+        Hs[0] = Expression([H0.expr[0].with_fn(eigenbasis.unperturbed(matrix, Ns))])
+        return eigenbasis
+
     def solve(
         self,
         max_order: int = 2,
@@ -1377,7 +1451,8 @@ class EffectiveFrame:
             - "ACE" : Arbitrary coupling elimination (least action): eliminates the couplings selected by
               `mask`; `V`, if given, is added to `H`.
         mask : Block or Blocks, optional
-            The couplings to eliminate, required for "ACE" and ignored otherwise. Its Hermitian conjugate is
+            The couplings to eliminate, required for "ACE" and ignored otherwise. If the unperturbed Hamiltonian isn't
+            diagonal, its rows and columns are the eigenstates, as for `energy`. Its Hermitian conjugate is
             added automatically, and its subspaces must be in the order of the frame's (default is None).
         extract_ns : bool, optional
             If True, the bosonic operators of the effective Hamiltonian and of U are rewritten with the number
@@ -1503,6 +1578,10 @@ class EffectiveFrame:
                         self.__Ps[order][1],
                     )
 
+        if self.__eigenbasis is not None:
+            for orders in (self.__Hs, self.__Vs, self.__Hs_final, self.__Up, self.__Upc, self.__Etas):
+                orders.update({k: self.__eigenbasis.finish(expression) for k, expression in orders.items()})
+
         warn_of_strong_coupling(*strongest)
 
     def __prepare_result(self, O_final: Expression, return_form: str = "operator", disable: bool = True) -> Any:
@@ -1554,7 +1633,8 @@ class EffectiveFrame:
             if self.subspaces is not None:
                 O_final_projected = np_sum(
                     [
-                        in_operators(mul_group.fn, self.__composite_basis) * Mul(*mul_group.inf).simplify()
+                        in_operators(mul_group.fn, self.__composite_basis, self.__eigenbasis)
+                        * Mul(*mul_group.inf).simplify()
                         for mul_group in progress(O_final.expr, desc="Converting to operator form", disable=disable)
                     ]
                 )
@@ -1568,7 +1648,10 @@ class EffectiveFrame:
             )
             return O_final_projected
 
-        elif return_form == "matrix":
+        if self.__eigenbasis is not None and "operator" not in return_form:
+            O_final = self.__eigenbasis.back(O_final)
+
+        if return_form == "matrix":
             if len(O_final.expr) == 0:
                 return S.Zero
             O_matrix_form = sp_zeros(O_final.expr[0].fn.shape[0], O_final.expr[0].fn.shape[1])
@@ -1590,7 +1673,9 @@ class EffectiveFrame:
                     for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable
                     ):
-                        O_dict_form[Mul(*mul_group.inf)] = in_operators(mul_group.fn, self.__composite_basis)
+                        O_dict_form[Mul(*mul_group.inf)] = in_operators(
+                            mul_group.fn, self.__composite_basis, self.__eigenbasis
+                        )
                 else:
                     for mul_group in progress(
                         O_final.expr, desc="Converting to dictionary (operator) form", disable=disable
@@ -2096,7 +2181,8 @@ class EffectiveFrame:
         ----------
         state : dict or int, optional
             ``{a: 1, spin: 0}``: the number of bosons for modes, and the number of the state for subspaces, which is its
-            row in the matrices of the basis. All others are 0 (default is None: all of them). For a Hamiltonian given
+            row in the matrices of the basis. All others are 0 (default is None: all of them). If the unperturbed
+            Hamiltonian isn't diagonal, the states are its eigenstates: for two states, 0 has the higher energy. For a Hamiltonian given
             as a matrix, it can also be the row of the state, without bosons.
         order : int, optional
             Only the term of this perturbative order (default is None: the sum of all orders).
@@ -2124,8 +2210,7 @@ class EffectiveFrame:
     def __energy(self, state: Mapping[BosonOp | RDBasis, int] | int | None, order: int) -> Expr:
         """Returns the energy of a state at an order, without simplifying it. It must not be coupled to others."""
         index, bosons = self._state(state)
-        matrix = self.project_bosons(bosons, order, "matrix")
-        matrix = matrix if isinstance(matrix, Matrix) else sp_Matrix([[matrix]])
+        matrix = self.__at_numbers(bosons, order)
         leaves = any(
             np_any(group.delta)
             and all(bosons[MODES[N]] + d >= 0 for N, d in zip(group.Ns, group.delta))
@@ -2137,7 +2222,24 @@ class EffectiveFrame:
                 "The effective Hamiltonian couples this state to others, so it has no energy of its own. "
                 "method='FD' eliminates all couplings."
             )
-        return matrix[index, index] if matrix.rows > index else S.Zero
+        return matrix[index, index]
+
+    def __at_numbers(self, numbers: Mapping[BosonOp, Any], order: int) -> Matrix:
+        """Returns the finite part of an order of the effective Hamiltonian for these numbers of bosons."""
+        solved_order = self.__check_solved()
+        if order not in range(solved_order + 1):
+            raise ValueError(f"The Hamiltonian was solved up to order {solved_order}, not for order {order}.")
+        numbers = {a: sympify(number) for a, number in numbers.items()}
+        if any(number.is_negative or number.is_integer is False for number in numbers.values()):
+            raise ValueError(f"The number of bosons must be a non-negative integer, not {numbers}.")
+        occupations = {number_symbol(N): numbers[mode_of(N)] for N in self.__structure}
+        fn = sp_zeros(*self.__Hs_final[0].expr[0].fn.shape)
+        for group in self.__Hs_final.get(order, Expression()).expr:
+            if not np_any(group.delta):  # the others change the number of bosons
+                fn += group.fn.applyfunc(lambda element: value_at(element, occupations))
+        if fn.has(S.ComplexInfinity, S.NaN):
+            raise ValueError(f"An energy denominator vanishes for {numbers}: the states are degenerate there.")
+        return fn
 
     def _state(self, state: Mapping[BosonOp | RDBasis, int] | int | None) -> tuple[int, dict[BosonOp, int]]:
         """Returns the row in the finite part and the numbers of bosons of a state, given as for `energy`."""
@@ -2347,36 +2449,21 @@ class EffectiveFrame:
         >>> frame.solve(max_order=2).project_bosons(0)  # the vacuum
         >>> frame.project_bosons({a: 1, b: 0}, order=2)
         """
-        solved_order = self.__check_solved()
+        self.__check_solved()
         return_form = self.__return_form if return_form is None else return_form
         if return_form not in ("operator", "matrix"):
             raise ValueError("Invalid return form. Please choose either: operator or matrix.")
-        if order is not None and order not in range(solved_order + 1):
-            raise ValueError(f"The Hamiltonian was solved up to order {solved_order}, not for order {order}.")
 
-        modes = {mode_of(N): number_symbol(N) for N in self.__structure}
+        modes = [mode_of(N) for N in self.__structure]
         numbers = (
             {a: sympify(value) for a, value in n.items()} if isinstance(n, dict) else dict.fromkeys(modes, sympify(n))
         )
         if set(numbers) != set(modes):
-            raise ValueError(
-                f"n must have a number for each mode of the Hamiltonian ({list(modes)}), not {list(numbers)}."
-            )
-        if any(value.is_negative or value.is_integer is False for value in numbers.values()):
-            raise ValueError(f"The number of bosons must be a non-negative integer, not {n}.")
-        occupations = {symbol: numbers[a] for a, symbol in modes.items()}
-
+            raise ValueError(f"n must have a number for each mode of the Hamiltonian ({modes}), not {list(numbers)}.")
         shape = self.__Hs_final[0].expr[0].fn.shape
         result = sp_zeros(*shape) if return_form == "matrix" and shape[0] > 1 else S.Zero
-        for k, expression in self.__Hs_final.items():
-            if order is not None and k != order:
-                continue
-            fn = sp_zeros(*shape)
-            for group in expression.expr:
-                if not np_any(group.delta):  # the others change the number of bosons
-                    fn += group.fn.applyfunc(lambda element: value_at(element, occupations))
-            if fn.has(S.ComplexInfinity, S.NaN):
-                raise ValueError(f"An energy denominator vanishes for {numbers}: the states are degenerate there.")
+        for k in self.__Hs_final if order is None else [order]:
+            fn = self.__at_numbers(numbers, k)
             if not fn.is_zero_matrix:
                 # each order on its own, as in get_H (added up first, they would end up in one large fraction)
                 result += self.__prepare_result(Expression([MulGroup(fn)]), return_form)
@@ -2437,6 +2524,8 @@ class EffectiveFrame:
             expression = merged(sum(self.__Hs_final.values(), Expression()))
         else:
             expression = self.__rotated(operator, solved_order)
+        if self.__eigenbasis is not None:
+            expression = self.__eigenbasis.back(expression)
         return matrix_function(expression, args, numbers, modules)
 
     @overload
@@ -2536,6 +2625,8 @@ class EffectiveFrame:
         if self.__do_time_dependent:
             expr = drives_as_exponentials(expr)  # like U, so that they can cancel
         Os = self.__orders_of(expr)
+        if self.__eigenbasis is not None:
+            Os = {k: self.__eigenbasis.finish(self.__eigenbasis.into(part)) for k, part in Os.items()}
 
         H_rotated = {0: Os.get(0, Expression())}
 

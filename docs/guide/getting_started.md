@@ -48,6 +48,34 @@ frame.get_H()
 
 It also returns matrices (`"matrix"`) and dictionaries with one entry for each product of bosonic operators (`"dict"`). `frame.H_corrections` has each order on its own.
 
+## If the unperturbed part isn't diagonal
+
+An electron in a double quantum dot is on the left or on the right, and it tunnels between them. In the operators for "left" and "right", the energies aren't diagonal. Write the Hamiltonian like this anyway:
+
+```{code-cell} ipython3
+epsilon = RDSymbol("epsilon", order=0, positive=True)  # energy difference of the dots
+t_c = RDSymbol("t_c", order=0, positive=True)  # tunneling
+g_c = RDSymbol("g_c", order=1, positive=True)  # coupling to a resonator
+
+position = RDBasis("tau", dim=2)
+_, tx, ty, tz = position.basis
+
+dot = epsilon / 2 * tz + t_c * tx
+coupling = g_c * tz * (a + Dagger(a))
+double_dot = EffectiveFrame(dot + omega * Dagger(a) * a, coupling, position, verbose=False).solve(max_order=2)
+double_dot.get_H("dict")[Dagger(a) * a]  # the frequency of the resonator, which depends on the electron
+```
+
+SymPT solves the problem with the eigenstates of the unperturbed part, and writes the result with your operators again: `tz` is still "left or right".
+
+Energies belong to the eigenstates. So for `energy`, `explain`, the plots and masks, the states 0, 1, … are the eigenstates, and 0 has the higher energy of two:
+
+```{code-cell} ipython3
+double_dot.energy({position: 0}, order=0)
+```
+
+This always works for two states, also for each of several subspaces, and for more states if their energies are numbers or at most square roots.
+
 ## Methods
 
 | `method` | What it eliminates |
