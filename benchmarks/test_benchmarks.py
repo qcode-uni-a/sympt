@@ -72,6 +72,17 @@ def test_jaynes_cummings(benchmark: Benchmark) -> None:
     run(benchmark, lambda: EffectiveFrame(H, V, subspaces=spin, verbose=False).solve(max_order=6))
 
 
+# ---- Several finite subspaces ------------------------------------------------------------------------------------------
+
+
+def test_chain_of_spins(benchmark: Benchmark) -> None:
+    # the result is written with 64 operators
+    spins = [RDBasis(f"s_{i}", dim=2) for i in range(3)]
+    H = sum(((w + i * nu) * s.basis[3] for i, s in enumerate(spins)), W * spins[0].basis[3] * spins[1].basis[3])
+    V = g * sum((s.basis[1] for s in spins), sp.S.Zero) + h * spins[1].basis[1] * spins[2].basis[1]
+    run(benchmark, lambda: EffectiveFrame(H, V, subspaces=spins, verbose=False).solve(max_order=2), rounds=1)
+
+
 # ---- Matrices ----------------------------------------------------------------------------------------------------------
 
 
