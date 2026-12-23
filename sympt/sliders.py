@@ -48,7 +48,7 @@ def with_ranges(
     They start away from resonances: of some combinations, the one with the smallest effect of the couplings. `axis` has
     the symbol and the values of a horizontal axis. Without a notebook or ipywidgets, no ranges are added.
     """
-    values, axis = dict(values or {}), axis or {}
+    values, axis = frame._values(values), axis or {}
     given = {**(frame.symbol_values or {}), **values, **axis}
     missing = sorted(frame._symbols - set(given), key=lambda symbol: (order_of(symbol), str(symbol)))
     if not missing or not hasattr(get_ipython(), "kernel") or find_spec("ipywidgets") is None:

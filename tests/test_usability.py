@@ -181,3 +181,44 @@ def test_at_occupation_is_subs() -> None:
     assert at_occupation(fn, {Na: n, Nb: 2}).expand() == fn.subs({Na: n, Nb: 2}).expand()
     # not only pairs a^dagger a: left to subs
     assert at_occupation(sp.Matrix([[ad**2 * a**2]]), {Na: n}) == sp.Matrix([[ad**2 * a**2]]).subs({Na: n})
+
+
+def test_results_as_attributes() -> None:
+    frame = rabi()
+    with pytest.raises(AttributeError, match="run the `solve` method first"):
+        frame.H_corrections  # noqa: B018
+    frame.solve(2)
+    assert set(frame.H_corrections) == {0, 2} and set(frame.U_corrections) >= {0, 1} and set(frame.S_corrections) >= {1}
+    assert frame.solve(4).H_corrections.keys() == {0, 2, 4}  # not those of the earlier solve
+    assert frame.H == frame.get_H() and frame.U == frame.get_U() and frame.S == frame.get_S()
+    # in the form requested last, also if it isn't worked out again
+    matrix, operator = frame.get_H("matrix"), frame.get_H("operator")
+    assert frame.H == operator and frame.get_H("matrix") == matrix == frame.H
+
+
+def test_values_by_name() -> None:
+    frame = rabi().solve(2, "FD")
+    values, names = {omega: 1, Omega: 1.6, g: 0.05}, {"omega": 1, "Omega": 1.6, sp.Symbol("g"): 0.05}
+    assert frame.check(names) == frame.check(values)
+    assert frame.explain(a, spin, names).total == frame.explain(a, spin, values).total
+    assert np.allclose(
+        frame.lambdify(["omega", "Omega", "g"], 3)(1, 1.6, 0.05), frame.lambdify([*values], 3)(1, 1.6, 0.05)
+    )
+    number = frame.lambdify(["omega", "Omega", "g", "nu"], 3, operator=nu * ad * a)
+    assert number(1, 1.6, 0.05, 2).shape == (6, 6)
+    with pytest.raises(ValueError, match="No symbol is named 'w', only: Omega, g, omega"):
+        frame.check({"w": 1})
+
+
+def test_names_of_two_symbols() -> None:
+    other = RDSymbol("omega", order=1, positive=True)
+    frame = EffectiveFrame(H_rabi, V_rabi + other * (ad + a) * sx, subspaces=[spin], verbose=False).solve(2)
+    with pytest.raises(ValueError, match="More than one symbol is named 'omega'"):
+        frame.check({"omega": 1})
+    with pytest.raises(ValueError, match="need a value"):
+        frame.check({sp.Symbol("omega"): 1})
+
+
+def test_state_that_is_a_mode() -> None:
+    with pytest.raises(ValueError, match="such as {a: 1}"):
+        rabi().solve(2, "FD").energy(a)  # ty: ignore[invalid-argument-type]

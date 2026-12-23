@@ -41,6 +41,16 @@ def test_matrix(rabi: EffectiveFrame) -> None:
     assert before.images[0].get_clim() == after.images[0].get_clim()
 
 
+def test_names_of_symbols(rabi: EffectiveFrame) -> None:
+    values = {"w": 1, "g": 0.05}
+    lines = [
+        plot.lines[0].get_ydata()
+        for plot in (rabi.plot.energies("W", [1.5, 1.6], values), rabi.plot.energies(W, [1.5, 1.6], {w: 1, g: 0.05}))
+    ]
+    assert np.array_equal(*lines)
+    assert len(rabi.plot.levels({**values, "W": 1.6})) == 2 and len(rabi.plot.matrix({**values, "W": 1.6})) == 2
+
+
 def test_matrix_at_a_resonance(rabi: EffectiveFrame) -> None:
     before, after = rabi.plot.matrix({**VALUES, W: 1}, bosons=3)
     before.figure.canvas.draw()

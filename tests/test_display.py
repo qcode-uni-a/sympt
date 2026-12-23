@@ -56,7 +56,7 @@ def test_a_solved_frame_shows_the_formula_and_its_terms() -> None:
     plain = re.search(r'<div class="sympt-plain">(.*?)</div>', html)
     assert plain and r"H_\mathrm{eff} = " in plain[1] and r"\Omega - \omega" in plain[1]
     # showing a frame doesn't change it
-    assert not hasattr(frame, "H") and frame.subspaces == [spin]
+    assert "H" not in vars(frame) and frame.subspaces == [spin]
 
 
 def test_a_long_formula_is_folded() -> None:
