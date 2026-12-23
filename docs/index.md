@@ -16,6 +16,7 @@ $$ZZ = \frac{4 \alpha g^2}{\alpha^2 - (\omega_1 - \omega_2)^2}$$
 |---|---|
 | Derive an effective Hamiltonian | [](guide/getting_started.md) |
 | Energies, ZZ, dispersive shifts, anharmonicity; numerical functions for sweeps, fits and simulations | [](guide/numbers.md) |
+| Find the parameters for a wanted result | [](guide/numbers.md#design) |
 | Where a result comes from | [](guide/numbers.md#where-it-comes-from) |
 | How accurate a result is | [](guide/numbers.md#how-accurate-is-it) |
 | Drives, and operators in the effective frame | [](guide/driven.md) |

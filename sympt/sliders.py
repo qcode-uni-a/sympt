@@ -11,6 +11,7 @@ from IPython.core.getipython import get_ipython
 from sympy import latex
 
 from sympt.classes import t
+from sympt.numerical import strongest_mixing
 
 if TYPE_CHECKING:
     from sympt.solver import EffectiveFrame
@@ -66,14 +67,11 @@ def with_ranges(
     # not exactly at the round values: a resonance is slow to calculate, and this close to it the effect is large, too
     shifted = {symbol: tries * (1 + 1e-7 * random.random()) for symbol, tries in tried.items()}
     full, orders, _, _, numbers = frame._matrices({**values, **shifted, **middle}, bosons)
+    # higher orders also show resonances between states that are coupled through others
     few = np.tile([sum(state) <= 2 for state in np.ndindex(*numbers)], full.shape[-1] // int(np.prod(numbers)))
-    full, *orders = [np.broadcast_to(order, full.shape)[:, few][:, :, few] for order in (full, *orders)]
-    energies = np.diagonal(orders[0], axis1=1, axis2=2).real
-    with np.errstate(divide="ignore", invalid="ignore"):
-        mixing = np.nan_to_num(abs(full - orders[0]) / abs(energies[:, :, None] - energies[:, None]), nan=0)
-        mixing[:, np.eye(few.sum(), dtype=bool)] = 0
-        shifts = np.nan_to_num(abs(sum(orders[2:], np.zeros_like(full))) / abs(energies).max(), nan=np.inf)
-    best = int((mixing + shifts).max(axis=(1, 2)).argmin())
+    higher = abs(np.broadcast_to(sum(orders[2:]), full.shape)[:, few][:, :, few]).max(axis=(1, 2))
+    effect = strongest_mixing(full, sum(orders), orders[0], numbers) + higher / abs(orders[0]).max()
+    best = int(np.nan_to_num(effect, nan=np.inf).argmin())
     return values, {symbol: float(tried[symbol][best]) for symbol in missing}
 
 

@@ -13,6 +13,13 @@ examples/I3_ZZ_interaction_from_formula_to_numbers
 
 ```{toctree}
 :maxdepth: 1
+:caption: In the lab
+
+examples/D1_Tunable_coupler
+```
+
+```{toctree}
+:maxdepth: 1
 :caption: Results from papers
 
 examples/C1_Quantum_rabi_model
